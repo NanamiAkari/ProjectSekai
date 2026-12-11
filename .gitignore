@@ -1,0 +1,29 @@
+# macOS and editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Python environments and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Downloaded charts, generated files, and local backups
+/data/cache/
+/data/charts/
+/data/playmap_backups/
+/data/playtools_backup/
+/data/pjsk_12lane.playmap
+/data/*.log
+/data/*.log.*

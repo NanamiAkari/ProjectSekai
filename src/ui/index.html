@@ -1,0 +1,1804 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PJSK AUTO</title>
+<style>
+  :root {
+    --bg: #0e1019;
+    --bg-grad: radial-gradient(circle at 12% 0%, rgba(57, 197, 187, 0.16), transparent 42%),
+               radial-gradient(circle at 90% 10%, rgba(129, 140, 248, 0.16), transparent 45%),
+               radial-gradient(circle at 80% 95%, rgba(244, 114, 182, 0.10), transparent 40%);
+    --card: rgba(24, 27, 42, 0.86);
+    --card-border: rgba(255, 255, 255, 0.08);
+    --input: rgba(13, 15, 24, 0.92);
+    --text: #eef1ff;
+    --muted: #8e96b5;
+    --cyan: #39c5bb;
+    --indigo: #818cf8;
+    --pink: #f472b6;
+    --good: #34d399;
+    --warn: #fbbf24;
+    --danger: #f87171;
+  }
+
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg);
+    background-image: var(--bg-grad);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+    overflow: hidden;
+  }
+
+  .app {
+    display: flex; flex-direction: column; height: 100vh;
+    padding: 34px 16px 14px 16px; gap: 12px;
+  }
+
+  /* Header */
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    -webkit-app-region: drag;
+    cursor: grab;
+  }
+  .header:active { cursor: grabbing; }
+  .header button, .header .icon-btn, .header input, .header select, .header a { cursor: pointer; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo-badge {
+    width: 34px; height: 34px; border-radius: 10px;
+    background: linear-gradient(135deg, #39c5bb, #6366f1 65%, #f472b6);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 14px; color: #091018;
+    box-shadow: 0 4px 14px rgba(57, 197, 187, 0.35);
+  }
+  .brand-title { font-size: 16px; font-weight: 800; letter-spacing: 0.6px; }
+  .brand-sub { font-size: 10px; color: var(--muted); letter-spacing: 1px; margin-top: 1px; }
+
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: 999px;
+    background: rgba(255,255,255,0.06); border: 1px solid var(--card-border);
+    font-size: 12px; font-weight: 600;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+  .dot.waiting { background: var(--cyan); animation: pulse 1.2s infinite; }
+  .dot.playing { background: var(--pink); animation: pulse 0.7s infinite; }
+  .dot.loading { background: var(--warn); animation: pulse 1.2s infinite; }
+  .dot.error { background: var(--danger); }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.35); opacity: 0.45; }
+  }
+
+  .icon-btn {
+    border: 1px solid var(--card-border); background: rgba(255,255,255,0.05);
+    color: var(--text); border-radius: 9px; padding: 6px 10px;
+    font-size: 12px; cursor: pointer; transition: all 0.15s ease;
+  }
+  .icon-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.2); }
+  .icon-btn:active:not(:disabled), .btn:active:not(:disabled) { transform: scale(0.96); }
+  .icon-btn:disabled, .btn:disabled { opacity: 0.65; cursor: wait; transform: none; }
+  .icon-btn.active { background: rgba(57,197,187,0.2); border-color: var(--cyan); color: var(--cyan); }
+  .icon-btn.is-ok, .btn.is-ok {
+    background: rgba(52,211,153,0.26) !important;
+    border-color: #34d399 !important;
+    color: #a7f3d0 !important;
+    box-shadow: 0 0 12px rgba(52,211,153,0.25);
+  }
+  .icon-btn.is-err, .btn.is-err {
+    background: rgba(248,113,113,0.26) !important;
+    border-color: #f87171 !important;
+    color: #fecaca !important;
+  }
+  .icon-btn.is-loading, .btn.is-loading {
+    background: rgba(57,197,187,0.18) !important;
+    border-color: rgba(57,197,187,0.6) !important;
+    color: #99f6e4 !important;
+  }
+
+  /* Card */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 14px;
+    padding: 13px 14px;
+    backdrop-filter: blur(18px);
+  }
+
+  /* Hero playback card */
+  .hero { display: flex; flex-direction: column; gap: 10px; }
+  .song-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .song-name { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .song-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+  .diff-bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  .diff-pill {
+    padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 700;
+    border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.04);
+    color: var(--muted); cursor: pointer; transition: all 0.15s;
+  }
+  .diff-pill:hover { color: #fff; transform: translateY(-1px); }
+  .diff-pill.active.easy { background: rgba(52,211,153,0.22); border-color: #34d399; color: #6ee7b7; }
+  .diff-pill.active.normal { background: rgba(56,189,248,0.22); border-color: #38bdf8; color: #7dd3fc; }
+  .diff-pill.active.hard { background: rgba(251,191,36,0.22); border-color: #fbbf24; color: #fde68a; }
+  .diff-pill.active.expert { background: rgba(251,113,133,0.24); border-color: #fb7185; color: #fda4af; }
+  .diff-pill.active.master { background: rgba(167,139,250,0.26); border-color: #a78bfa; color: #ddd6fe; }
+  .diff-pill.active.append {
+    background: linear-gradient(135deg, rgba(244,114,182,0.32), rgba(129,140,248,0.32));
+    border-color: #f472b6; color: #fbcfe8;
+  }
+
+  .spark-wrap {
+    position: relative; height: 34px; background: var(--input);
+    border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); overflow: hidden;
+  }
+  #sparkCanvas { width: 100%; height: 100%; display: block; }
+  .spark-overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; font-size: 11px; color: rgba(238,241,255,0.85); pointer-events: none;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+  }
+
+  .controls-row { display: flex; align-items: center; gap: 8px; }
+  select, input[type="text"], input[type="number"] {
+    background: var(--input); color: var(--text);
+    border: 1px solid var(--card-border); border-radius: 9px;
+    padding: 7px 10px; font-size: 12px; outline: none;
+    user-select: text; -webkit-user-select: text;
+  }
+  select:focus, input:focus { border-color: var(--cyan); }
+  .mode-select { flex: 1; }
+  .lead-box { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .lead-box input { width: 64px; text-align: right; font-family: "SF Mono", Menlo, monospace; }
+
+  .btn-row { display: flex; gap: 8px; }
+  .btn {
+    border: none; border-radius: 10px; padding: 9px 14px; font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn-primary {
+    flex: 1; color: #08121a;
+    background: linear-gradient(135deg, #39c5bb, #60a5fa);
+    box-shadow: 0 4px 16px rgba(57, 197, 187, 0.28);
+  }
+  .btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+  .btn-danger { background: rgba(248, 113, 113, 0.18); color: #fca5a5; border: 1px solid rgba(248, 113, 113, 0.35); }
+  .btn-danger:hover { background: rgba(248, 113, 113, 0.3); color: #fff; }
+  .btn-sec { background: rgba(255,255,255,0.07); color: var(--text); border: 1px solid var(--card-border); }
+  .btn-sec:hover { background: rgba(255,255,255,0.13); }
+  .btn-green { background: rgba(52,211,153,0.18); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.4); }
+  .btn-green:hover { background: rgba(52,211,153,0.28); color: #fff; }
+  .btn-auto-ap {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(167,139,250,0.34), rgba(244,114,182,0.34));
+    border: 1px solid rgba(244,114,182,0.45);
+  }
+  .btn-auto-ap:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  .btn-story {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(56,189,248,0.30), rgba(52,211,153,0.30));
+    border: 1px solid rgba(56,189,248,0.45);
+  }
+  .btn-story:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  .auto-row { display: flex; align-items: center; gap: 8px; }
+  .level-box { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .level-box select { padding: 7px 8px; font-size: 12px; font-weight: 600; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 6px; }
+  .tab-btn {
+    padding: 6px 14px; border-radius: 9px; font-size: 12px; font-weight: 600;
+    background: transparent; border: 1px solid transparent; color: var(--muted); cursor: pointer;
+  }
+  .tab-btn.active { background: var(--card); border-color: var(--card-border); color: var(--cyan); }
+
+  .workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .tab-pane { display: none; flex: 1; min-height: 0; gap: 10px; }
+  .tab-pane.active { display: flex; flex-direction: column; }
+
+  /* Song list + Log split */
+  .split-2 { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 10px; flex: 1; min-height: 0; }
+  .panel { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+  .search-row { display: flex; gap: 6px; }
+  .search-row input { flex: 1; min-width: 0; }
+
+  .filter-row { display: flex; align-items: center; gap: 6px; }
+  .filter-row select {
+    padding: 5px 8px; font-size: 11.5px; border-radius: 8px; min-width: 0;
+  }
+  .unit-select { flex: 1; }
+  .unit-select.filtered { border-color: rgba(57,197,187,0.55); color: #99f6e4; }
+  .sort-select { width: 84px; flex-shrink: 0; }
+  .sort-dir-btn {
+    padding: 5px 8px; font-size: 11.5px; font-weight: 700; border-radius: 8px;
+    white-space: nowrap; flex-shrink: 0;
+  }
+
+  .diff-filter-bar { display: flex; flex-wrap: wrap; gap: 4px; }
+  .diff-chip {
+    padding: 3px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 700;
+    border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.035);
+    color: var(--muted); cursor: pointer; transition: all 0.14s ease;
+  }
+  .diff-chip:hover { color: #fff; background: rgba(255,255,255,0.09); }
+  .diff-chip.active.all { background: rgba(57,197,187,0.20); border-color: #39c5bb; color: #99f6e4; }
+  .diff-chip.active.easy { background: rgba(52,211,153,0.22); border-color: #34d399; color: #6ee7b7; }
+  .diff-chip.active.normal { background: rgba(56,189,248,0.22); border-color: #38bdf8; color: #7dd3fc; }
+  .diff-chip.active.hard { background: rgba(251,191,36,0.22); border-color: #fbbf24; color: #fde68a; }
+  .diff-chip.active.expert { background: rgba(251,113,133,0.24); border-color: #fb7185; color: #fda4af; }
+  .diff-chip.active.master { background: rgba(167,139,250,0.26); border-color: #a78bfa; color: #ddd6fe; }
+  .diff-chip.active.append {
+    background: linear-gradient(135deg, rgba(244,114,182,0.32), rgba(129,140,248,0.32));
+    border-color: #f472b6; color: #fbcfe8;
+  }
+
+  .list-meta-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: var(--muted); padding: 0 2px; margin-top: -2px;
+  }
+  .reset-link {
+    border: none; background: transparent; color: var(--cyan); font-size: 10.5px;
+    font-weight: 600; cursor: pointer; padding: 0;
+  }
+  .reset-link:hover { text-decoration: underline; }
+
+  .song-list {
+    flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    padding-right: 4px;
+  }
+  .song-empty {
+    padding: 26px 12px; text-align: center; color: var(--muted); font-size: 12px;
+  }
+  .song-item {
+    padding: 7px 10px; border-radius: 9px; cursor: pointer;
+    background: rgba(255,255,255,0.025); border: 1px solid transparent;
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    transition: background 0.12s;
+  }
+  .song-item:hover { background: rgba(255,255,255,0.07); }
+  .song-item.selected { background: rgba(57,197,187,0.14); border-color: rgba(57,197,187,0.45); }
+  .song-item-title { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .song-item-sub {
+    display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 2px;
+  }
+  .song-item-id {
+    font-size: 10.5px; color: var(--muted); font-family: "SF Mono", Menlo, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .unit-tag {
+    display: inline-block; padding: 0 4px; border-radius: 4px;
+    font-size: 9.5px; font-weight: 700; line-height: 15px; flex-shrink: 0;
+    background: rgba(255,255,255,0.08); color: var(--muted);
+  }
+  .unit-tag.vocaloid { background: rgba(57,197,187,0.18); color: #5eead4; }
+  .unit-tag.light_music_club { background: rgba(99,102,241,0.22); color: #a5b4fc; }
+  .unit-tag.idol { background: rgba(132,204,22,0.20); color: #bef264; }
+  .unit-tag.street { background: rgba(244,63,94,0.22); color: #fda4af; }
+  .unit-tag.theme_park { background: rgba(249,115,22,0.22); color: #fdba74; }
+  .unit-tag.school_refusal { background: rgba(168,85,247,0.22); color: #d8b4fe; }
+  .unit-tag.other { background: rgba(148,163,184,0.18); color: #cbd5e1; }
+
+  .song-item-lv {
+    display: flex; align-items: center; gap: 4px; font-size: 10.5px;
+    font-weight: 700; white-space: nowrap; flex-shrink: 0;
+  }
+  .lv-badge { padding: 1px 5px; border-radius: 5px; font-family: "SF Mono", Menlo, monospace; }
+  .lv-badge.easy { background: rgba(52,211,153,0.16); color: #6ee7b7; }
+  .lv-badge.normal { background: rgba(56,189,248,0.16); color: #7dd3fc; }
+  .lv-badge.hard { background: rgba(251,191,36,0.16); color: #fde68a; }
+  .lv-badge.expert { background: rgba(251,113,133,0.18); color: #fda4af; }
+  .lv-badge.master { background: rgba(167,139,250,0.20); color: #ddd6fe; }
+  .lv-badge.append { background: rgba(244,114,182,0.22); color: #fbcfe8; }
+
+  .log-box {
+    flex: 1; min-height: 0; overflow-y: auto; background: var(--input);
+    border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);
+    padding: 9px 10px; font-family: "SF Mono", Menlo, monospace; font-size: 11px; line-height: 1.55;
+    user-select: text; -webkit-user-select: text;
+  }
+  .log-line { margin-bottom: 2px; word-break: break-all; }
+  .log-ts { color: #64748b; margin-right: 6px; }
+  .log-ok { color: var(--good); }
+  .log-warn { color: var(--warn); }
+  .log-error { color: var(--danger); }
+  .log-info { color: #cbd5e1; }
+
+  /* Settings pane */
+  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: 1; min-height: 0; overflow-y: auto; }
+  .field-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; }
+  .field-row input { width: 92px; text-align: right; font-family: "SF Mono", Menlo, monospace; }
+  .section-title { font-size: 12px; font-weight: 700; color: var(--cyan); margin-bottom: 10px; letter-spacing: 0.4px; }
+  .lane-preview {
+    width: 100%; height: 68px; background: var(--input); border-radius: 9px;
+    border: 1px solid rgba(255,255,255,0.06); margin: 6px 0 10px 0;
+  }
+  .env-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 5px 0; }
+  .tag-ok { color: var(--good); font-weight: 700; }
+  .tag-no { color: var(--danger); font-weight: 700; }
+
+  /* IPA Download Sites Pane */
+  .ipa-pane {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px;
+  }
+  .ipa-header-card {
+    display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+    padding: 11px 14px;
+  }
+  .ipa-header-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .ipa-id-bar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .ipa-copy-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 8px;
+    background: var(--input); border: 1px solid var(--card-border);
+    color: var(--text); font-size: 11px; cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .ipa-copy-chip:hover { border-color: rgba(57,197,187,0.55); background: rgba(57,197,187,0.10); }
+  .ipa-copy-chip.copied { border-color: var(--good); color: var(--good); }
+  .ipa-copy-chip code {
+    font-family: "SF Mono", Menlo, monospace; font-size: 11px; color: var(--cyan);
+  }
+  .ipa-copy-chip.copied code { color: var(--good); }
+  .ipa-tip {
+    font-size: 11px; color: var(--muted); line-height: 1.45;
+  }
+  .ipa-grid {
+    flex: 1; min-height: 0; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px; align-content: start; padding-right: 2px;
+  }
+  .ipa-site-card {
+    display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+    padding: 12px 13px; border-radius: 13px;
+    background: var(--card); border: 1px solid var(--card-border);
+    transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+  }
+  .ipa-site-card:hover {
+    border-color: rgba(57, 197, 187, 0.42);
+    background: rgba(28, 32, 50, 0.92);
+    transform: translateY(-1px);
+  }
+  .ipa-site-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .ipa-site-name {
+    font-size: 13.5px; font-weight: 700; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ipa-tags { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .ipa-tag {
+    padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 700;
+    border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.06);
+    color: var(--muted); white-space: nowrap;
+  }
+  .ipa-tag.fast { background: rgba(52,211,153,0.18); border-color: rgba(52,211,153,0.42); color: #6ee7b7; }
+  .ipa-tag.direct { background: rgba(57,197,187,0.18); border-color: rgba(57,197,187,0.45); color: #99f6e4; }
+  .ipa-tag.cn { background: rgba(129,140,248,0.20); border-color: rgba(129,140,248,0.45); color: #c7d2fe; }
+  .ipa-site-desc {
+    font-size: 11.5px; color: var(--muted); line-height: 1.48;
+  }
+  .ipa-site-url {
+    font-family: "SF Mono", Menlo, monospace; font-size: 10.5px; color: #93c5fd;
+    background: var(--input); border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 7px; padding: 5px 8px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: text; -webkit-user-select: text;
+  }
+  .ipa-site-actions { display: flex; gap: 6px; }
+  .ipa-open-btn {
+    flex: 1; padding: 6px 10px; font-size: 11.5px; font-weight: 700; border-radius: 8px;
+    background: linear-gradient(135deg, rgba(57,197,187,0.24), rgba(96,165,250,0.24));
+    border: 1px solid rgba(57,197,187,0.45); color: #e0f2fe; cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .ipa-open-btn:hover { filter: brightness(1.14); border-color: var(--cyan); }
+  .ipa-copy-btn {
+    padding: 6px 10px; font-size: 11.5px; font-weight: 600; border-radius: 8px;
+    border: 1px solid var(--card-border); background: rgba(255,255,255,0.05);
+    color: var(--text); cursor: pointer; transition: all 0.14s ease; white-space: nowrap;
+  }
+  .ipa-copy-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.22); }
+  .ipa-copy-btn.copied { border-color: var(--good); color: var(--good); background: rgba(52,211,153,0.12); }
+
+  /* Chart Simulator Pane */
+  .app.sim-theater .hero { display: none; }
+  .sim-mini-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 12px; border-radius: 10px;
+    background: var(--card); border: 1px solid var(--card-border);
+    font-size: 12px;
+  }
+  .app.sim-theater .sim-mini-bar { display: flex; }
+  .sim-mini-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sim-mini-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .sim-mini-prog { font-family: "SF Mono", Menlo, monospace; font-size: 11px; color: var(--cyan); }
+
+  .sim-card {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 12px;
+  }
+  .sim-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  }
+  .sim-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .sim-btn {
+    border: 1px solid var(--card-border); background: rgba(255,255,255,0.05);
+    color: var(--text); border-radius: 8px; padding: 4px 9px;
+    font-size: 11.5px; font-weight: 600; cursor: pointer; transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+  .sim-btn:hover { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.2); }
+  .sim-btn:disabled { opacity: 0.6; cursor: default; }
+  .sim-btn.active { background: rgba(57,197,187,0.22); border-color: var(--cyan); color: #99f6e4; }
+  .sim-btn.primary {
+    background: linear-gradient(135deg, rgba(57,197,187,0.32), rgba(96,165,250,0.32));
+    border-color: rgba(57,197,187,0.55); color: #e0f2fe;
+  }
+  .sim-select {
+    padding: 4px 7px; font-size: 11.5px; border-radius: 8px;
+    font-family: "SF Mono", Menlo, monospace;
+  }
+  .sim-badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    border: 1px solid var(--card-border); background: rgba(255,255,255,0.05); color: var(--muted);
+    white-space: nowrap;
+  }
+  .sim-badge.live {
+    background: rgba(244,114,182,0.22); border-color: rgba(244,114,182,0.65); color: #fbcfe8;
+    animation: pulse 1.2s infinite;
+  }
+  .sim-badge.waiting {
+    background: rgba(57,197,187,0.18); border-color: rgba(57,197,187,0.55); color: #99f6e4;
+  }
+  .sim-badge.offline-play {
+    background: rgba(52,211,153,0.18); border-color: rgba(52,211,153,0.5); color: #6ee7b7;
+  }
+  .sim-stage {
+    position: relative; flex: 1; min-height: 180px;
+    border-radius: 11px; overflow: hidden;
+    background: #080b14; border: 1px solid rgba(255,255,255,0.08);
+  }
+  #simCanvas { width: 100%; height: 100%; display: block; }
+  .sim-load-hint {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(8, 11, 20, 0.72); color: var(--cyan); font-size: 12.5px; font-weight: 600;
+    pointer-events: none;
+  }
+  .sim-scrub-wrap {
+    position: relative; height: 32px; background: var(--input);
+    border-radius: 8px; border: 1px solid rgba(255,255,255,0.06); overflow: hidden;
+    cursor: pointer; flex-shrink: 0;
+  }
+  #simScrubCanvas { width: 100%; height: 100%; display: block; }
+  .sim-scrub-overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; font-size: 11px; color: rgba(238,241,255,0.88); pointer-events: none;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.92);
+    font-family: "SF Mono", Menlo, monospace;
+  }
+
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* Floating Toast Feedback */
+  .toast-stack {
+    position: fixed; right: 16px; bottom: 16px; z-index: 9999;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    pointer-events: none; max-width: min(420px, calc(100vw - 32px));
+  }
+  .toast-item {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 9px 13px; border-radius: 11px;
+    background: rgba(15, 19, 34, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(16px);
+    font-size: 12px; line-height: 1.45; color: var(--text);
+    opacity: 0; transform: translateY(10px) scale(0.98);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .toast-item.show { opacity: 1; transform: translateY(0) scale(1); }
+  .toast-item.ok { border-color: rgba(52, 211, 153, 0.55); border-left: 3px solid var(--good); }
+  .toast-item.warn { border-color: rgba(251, 191, 36, 0.55); border-left: 3px solid var(--warn); }
+  .toast-item.error { border-color: rgba(248, 113, 113, 0.65); border-left: 3px solid var(--danger); }
+  .toast-item.info { border-color: rgba(57, 197, 187, 0.50); border-left: 3px solid var(--cyan); }
+  .toast-icon { flex-shrink: 0; font-weight: 800; }
+  .toast-item.ok .toast-icon { color: var(--good); }
+  .toast-item.warn .toast-icon { color: var(--warn); }
+  .toast-item.error .toast-icon { color: var(--danger); }
+  .toast-item.info .toast-icon { color: var(--cyan); }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Header -->
+  <div class="header">
+    <div class="brand">
+      <div class="logo-badge">PS</div>
+      <div>
+        <div class="brand-title">PJSK AUTO</div>
+        <div class="brand-sub">PLAYCOVER 12-LANE · 120HZ PLANNER</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="status-pill">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">初始化...</span>
+      </div>
+      <button id="pinBtn" class="icon-btn" title="窗口置顶，方便贴在 PlayCover 旁">📌 置顶</button>
+      <button id="installBridgeBtn" class="icon-btn" title="运行 install_bridge.sh 覆盖 PlayCover 原生 PlayTools 触控桥">🔧 覆盖触控桥</button>
+      <button id="quickKeymapBtn" class="icon-btn" title="一键写入 PlayCover 12 轨键位">🎮 写入键位</button>
+    </div>
+  </div>
+
+  <!-- Hero Control Card -->
+  <div class="card hero">
+    <div class="song-head">
+      <div id="songTitle" class="song-name">正在加载日服曲库...</div>
+      <div id="songMeta" class="song-meta">--</div>
+    </div>
+    <div id="diffBar" class="diff-bar"></div>
+    <div id="sparkWrap" class="spark-wrap" style="cursor:pointer;" title="点击打开谱面模拟器查看实时进度">
+      <canvas id="sparkCanvas" width="700" height="68"></canvas>
+      <div class="spark-overlay">
+        <span id="verifySummary">点击「120Hz 校验」查看全曲覆盖率</span>
+        <span id="progressText">0.0s / 0.0s</span>
+      </div>
+    </div>
+    <div class="controls-row">
+      <select id="syncMode" class="mode-select">
+        <option value="manual_first_note">手动首音同步（第一键到线按 F8）</option>
+        <option value="visual_first_note">视觉首音自动捕获（推荐：监测首键轨道）</option>
+      </select>
+      <div class="lead-box">
+        <span>提前量</span>
+        <input id="quickLead" type="number" step="1" value="15" />
+        <span>ms</span>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button id="startBtn" class="btn btn-primary">▶ 待命 / 开始演奏</button>
+      <button id="verifyBtn" class="btn btn-sec">✓ 120Hz 校验</button>
+      <button id="stopBtn" class="btn btn-danger">■ 停止 (F9)</button>
+    </div>
+    <div class="auto-row">
+      <div class="level-box" title="选歌页筛选未AP并按楽曲Lv.升序排列，超出该难度自动停止">
+        <span>未AP上限</span>
+        <select id="autoApMaxLevel">
+          <option value="0">难度不限</option>
+        </select>
+      </div>
+      <button id="autoApBtn" class="btn btn-auto-ap" style="flex:1;" title="从当前选歌页筛选的未 AP 列表开始，自动识别并连续 AP 直到列表为空或超过设定难度上限（F9/Esc 急停）">🔁 连续未AP</button>
+      <button id="autoStoryBtn" class="btn btn-story" style="flex:1;" title="从筛选好未读的剧情选择页开始：点決定 → 找第1话 → 勾选连续阅读 + 无声 → 连点加速对话循环（F9/Esc 急停）">📖 自动读剧情</button>
+    </div>
+  </div>
+
+  <!-- Compact Theater Bar (shown when simulator is expanded) -->
+  <div class="sim-mini-bar">
+    <div id="simMiniTitle" class="sim-mini-title">未加载谱面</div>
+    <div class="sim-mini-right">
+      <span id="simMiniProg" class="sim-mini-prog">0:00.0 / 0:00.0 · 0%</span>
+      <button id="simMiniStopBtn" class="btn btn-danger" style="padding:4px 10px;font-size:11.5px;">■ 停止 (F9)</button>
+    </div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="main">曲库与实时日志</button>
+    <button class="tab-btn" data-tab="sim">🎹 谱面模拟</button>
+    <button class="tab-btn" data-tab="settings">键位校准与参数设置</button>
+    <button class="tab-btn" data-tab="ipa">📦 IPA 下载站</button>
+  </div>
+
+  <!-- Workspace -->
+  <div class="workspace">
+    <!-- Tab 1: Songs & Logs -->
+    <div id="tab-main" class="tab-pane active">
+      <div class="split-2">
+        <div class="card panel">
+          <div class="search-row">
+            <input id="searchInput" type="text" placeholder="搜歌名 / 中文译名 / 别名 / 作曲 / ID（支持模糊搜索）" />
+            <button id="refreshBtn" class="icon-btn" title="刷新曲库">↻</button>
+          </div>
+          <div class="filter-row">
+            <select id="filterUnit" class="unit-select" title="按组合筛选">
+              <option value="all">全部组合</option>
+              <option value="vocaloid">VIRTUAL SINGER</option>
+              <option value="light_music_club">Leo/need</option>
+              <option value="idol">MORE MORE JUMP!</option>
+              <option value="street">Vivid BAD SQUAD</option>
+              <option value="theme_park">Wonderlands×Showtime</option>
+              <option value="school_refusal">25時、ナイトコードで。</option>
+              <option value="other">其他</option>
+            </select>
+            <select id="sortBy" class="sort-select" title="排序方式">
+              <option value="release">配信顺</option>
+              <option value="level">按难度</option>
+            </select>
+            <button id="sortDirBtn" class="icon-btn sort-dir-btn" title="降序（点击切换升序）">↓ 降序</button>
+          </div>
+          <div id="diffFilterBar" class="diff-filter-bar" title="按难度筛选（同时决定按难度排序时的依据难度）">
+            <button class="diff-chip all active" data-diff="all">全部</button>
+            <button class="diff-chip easy" data-diff="easy">EASY</button>
+            <button class="diff-chip normal" data-diff="normal">NORMAL</button>
+            <button class="diff-chip hard" data-diff="hard">HARD</button>
+            <button class="diff-chip expert" data-diff="expert">EXPERT</button>
+            <button class="diff-chip master" data-diff="master">MASTER</button>
+            <button class="diff-chip append" data-diff="append">APPEND</button>
+          </div>
+          <div class="list-meta-bar">
+            <span id="songCountText">加载曲库中...</span>
+            <button id="resetFilterBtn" class="reset-link" style="display:none;">重置筛选</button>
+          </div>
+          <div id="songList" class="song-list"></div>
+        </div>
+        <div class="card panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:700;color:var(--muted);">运行记录 · 热键 F8 同步 / F9 急停</span>
+            <button id="clearLogBtn" class="icon-btn" style="padding:3px 8px;font-size:11px;">清空</button>
+          </div>
+          <div id="logBox" class="log-box"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Chart Simulator -->
+    <div id="tab-sim" class="tab-pane">
+      <div class="card sim-card">
+        <div class="sim-toolbar">
+          <div class="sim-group">
+            <span id="simSyncBadge" class="sim-badge idle">◉ 离线预览</span>
+            <button id="simPlayBtn" class="sim-btn primary" title="离线模拟播放 / 暂停（快捷键 Space）">▶ 模拟</button>
+            <button id="simResetBtn" class="sim-btn" title="回到开头">⏮</button>
+            <button id="simViewModeBtn" class="sim-btn" title="切换 3D 实景下落 / 2D 平面谱面视角">📐 3D 实景</button>
+            <select id="simSpeed" class="sim-select" title="谱面流速（Note Speed）">
+              <option value="6.0">速 6.0</option>
+              <option value="7.5">速 7.5</option>
+              <option value="9.0">速 9.0</option>
+              <option value="10.0">速 10.0</option>
+              <option value="10.5" selected>速 10.5</option>
+              <option value="11.0">速 11.0</option>
+              <option value="11.5">速 11.5</option>
+              <option value="12.0">速 12.0</option>
+            </select>
+            <select id="simRate" class="sim-select" title="离线模拟倍速">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1.0×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+            </select>
+          </div>
+          <div class="sim-group">
+            <button id="simMirrorBtn" class="sim-btn" title="左右镜像翻转谱面">🪞 镜像</button>
+            <button id="simTouchBtn" class="sim-btn" title="叠加显示 10 指 AI 真实触控轨迹">👆 AI手指</button>
+            <button id="simSfxBtn" class="sim-btn" title="离线模拟时开启合成击打音效">🔇 静音</button>
+            <button id="simAutoFollowBtn" class="sim-btn active" title="开始打歌时自动切换到谱面模拟页同步观看">🔗 打歌跟随</button>
+            <button id="simTheaterBtn" class="sim-btn" title="折叠上方控制区，展开大屏看谱">⛶ 大屏</button>
+          </div>
+        </div>
+        <div class="sim-stage">
+          <canvas id="simCanvas"></canvas>
+          <div id="simLoadHint" class="sim-load-hint">加载谱面中...</div>
+        </div>
+        <div class="sim-scrub-wrap" title="拖动或点击跳转进度；画布上可用鼠标滚轮逐帧微调">
+          <canvas id="simScrubCanvas"></canvas>
+          <div class="sim-scrub-overlay">
+            <span>拖动进度条 / 滚轮微调 · Space 播放暂停</span>
+            <span id="simTimeText">0:00.0 / 0:00.0 (0%)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Settings & Keymap -->
+    <div id="tab-settings" class="tab-pane">
+      <div class="settings-grid">
+        <div class="card">
+          <div class="section-title">PlayCover 12 轨判定线几何与键位</div>
+          <canvas id="laneCanvas" class="lane-preview" width="380" height="136"></canvas>
+          <div class="field-row"><span>判定线左边界 (0..1)</span><input id="cfgLeft" type="number" step="0.005" /></div>
+          <div class="field-row"><span>判定线右边界 (0..1)</span><input id="cfgRight" type="number" step="0.005" /></div>
+          <div class="field-row"><span>判定线高度 Y (0..1)</span><input id="cfgJudgeY" type="number" step="0.005" /></div>
+          <div class="field-row"><span>Flick 摇杆滑动半径</span><input id="cfgJoySize" type="number" step="1" /></div>
+          <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+            <button id="preset169" class="btn btn-sec" style="padding:6px 10px;font-size:12px;">16:9 预设</button>
+            <button id="preset43" class="btn btn-sec" style="padding:6px 10px;font-size:12px;">4:3 预设</button>
+            <button id="installKeymapBtn" class="btn btn-green" style="flex:1;padding:6px 10px;font-size:12px;">写入 PlayCover 键位</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">时序微调与系统权限状态</div>
+          <div class="field-row"><span>全局管线提前量 (ms)</span><input id="cfgLead" type="number" step="1" /></div>
+          <div class="field-row"><span>Flick 提前量 (ms，默认 38)</span><input id="cfgFlickLead" type="number" step="1" /></div>
+          <div class="field-row"><span>视觉捕获提前量 (ms)</span><input id="cfgVisLead" type="number" step="5" /></div>
+          <button id="saveCfgBtn" class="btn btn-sec" style="width:100%;padding:7px;font-size:12px;margin-bottom:10px;">保存参数</button>
+          <div style="border-top:1px solid var(--card-border);padding-top:8px;">
+            <div class="env-row"><span>macOS 辅助功能权限</span><span id="envAx">--</span></div>
+            <div class="env-row"><span>macOS 录屏权限（视觉同步）</span><span id="envSc">--</span></div>
+            <div class="env-row"><span>PlayCover 游戏窗口</span><span id="envGame">--</span></div>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <button id="openAxBtn" class="icon-btn" style="flex:1;">打开辅助功能设置</button>
+              <button id="openPlayCoverBtn" class="icon-btn" style="flex:1;">打开 PlayCover</button>
+              <button id="gotoIpaTabBtn" class="icon-btn" style="flex:1;" title="前往常用快速砸壳 IPA 下载站">📦 IPA 下载站</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Decrypted IPA Download Sites -->
+    <div id="tab-ipa" class="tab-pane">
+      <div class="ipa-pane">
+        <div class="card ipa-header-card">
+          <div class="ipa-header-top">
+            <div class="section-title" style="margin:0;">PJSK 日服砸壳 IPA 快速下载站</div>
+            <div class="ipa-id-bar">
+              <button class="ipa-copy-chip" data-copy="1489932710" title="点击复制 App Store ID">App ID <code>1489932710</code></button>
+              <button class="ipa-copy-chip" data-copy="com.sega.pjsekai" title="点击复制 Bundle ID">Bundle <code>com.sega.pjsekai</code></button>
+              <button class="ipa-copy-chip" data-copy="プロジェクトセカイ" title="点击复制日服搜索名">日文名 <code>プロジェクトセカイ</code></button>
+              <button id="ipaOpenPlayCoverBtn" class="icon-btn" style="padding:4px 9px;font-size:11px;">打开 PlayCover</button>
+            </div>
+          </div>
+          <div class="ipa-tip">
+            游戏强制更新时，从下方任一站点下载新版<strong>已砸壳（Decrypted）</strong> <code>.ipa</code> 拖入 PlayCover 覆盖安装即可；更新后若触控桥被还原，点顶部「🔧 覆盖触控桥」并重启游戏本体。
+          </div>
+        </div>
+        <div id="ipaSiteGrid" class="ipa-grid"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/sim.js"></script>
+<script>
+const UNIT_SHORT = {
+  vocaloid: "VS",
+  light_music_club: "L/n",
+  idol: "MMJ",
+  street: "VBS",
+  theme_park: "WxS",
+  school_refusal: "25时",
+  other: "其他",
+};
+
+const DIFF_SHORT = {
+  easy: "EAS",
+  normal: "NOR",
+  hard: "HRD",
+  expert: "EXP",
+  master: "MAS",
+  append: "APD",
+};
+
+const IPA_SITES = [
+  {
+    name: "Decrypt.day",
+    url: "https://decrypt.day/app/id1489932710",
+    tags: [
+      { label: "更新极快", cls: "fast" },
+      { label: "日服直达", cls: "direct" },
+    ],
+    desc: "PlayCover 官方推荐老牌砸壳站，直达 PJSK 日服（id1489932710）页面，支持历史版本下载与在线排队更新。",
+  },
+  {
+    name: "ARMConverter（ARM Store）",
+    url: "https://armconverter.com/decryptedappstore/jp",
+    tags: [
+      { label: "更新极快", cls: "fast" },
+      { label: "自动砸壳", cls: "direct" },
+    ],
+    desc: "iOSGods 生态自动砸壳商店（已切日区），搜 1489932710 或 com.sega.pjsekai，版本跟进极快并支持在线提交砸壳。",
+  },
+  {
+    name: "iPADump",
+    url: "https://ipadump.com/zh",
+    tags: [
+      { label: "更新较快", cls: "fast" },
+      { label: "中文界面", cls: "cn" },
+    ],
+    desc: "支持多地区 App Store 检索的中文砸壳站，选「日本」区搜索 1489932710 或 プロジェクトセカイ 获取新版。",
+  },
+  {
+    name: "DumpApp",
+    url: "https://dumpapp.com/",
+    tags: [
+      { label: "在线提取", cls: "fast" },
+      { label: "中文界面", cls: "cn" },
+    ],
+    desc: "中文 iOS 在线提取与砸壳平台，支持切换日区并按 Bundle ID（com.sega.pjsekai）快速获取原版砸壳 IPA。",
+  },
+  {
+    name: "MACPA",
+    url: "https://macpa.cn/",
+    tags: [
+      { label: "PlayCover 社区", cls: "direct" },
+      { label: "国内友好", cls: "cn" },
+    ],
+    desc: "面向 Mac PlayCover 用户的中文砸壳包分享社区，热门手游更新及时、国内访问与下载速度友好。",
+  },
+  {
+    name: "iPA Store（iPA 商店）",
+    url: "https://ipa.store/",
+    tags: [
+      { label: "中文备用", cls: "cn" },
+      { label: "热门手游", cls: "" },
+    ],
+    desc: "中文 iPA 资源聚合站，收录常见日服/国际服热门手游砸壳包，适合作为主站排队或维护时的备用源。",
+  },
+];
+
+const state = {
+  songs: [],
+  songById: {},
+  songsTotal: 0,
+  catalogTotal: 0,
+  songsLoadedOnce: false,
+  fetchSeq: 0,
+  filterUnit: "all",
+  filterDiff: "all",
+  sortBy: "release",
+  sortDir: "desc",
+  selectedMusic: null,
+  selectedDiff: "master",
+  config: null,
+  lastLogId: 0,
+  lastVerify: null,
+  progress: { current_s: 0, total_s: 0 },
+  pinned: false,
+  configHydrated: false,
+};
+
+function postNative(action, payload = {}) {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pjskNative) {
+      window.webkit.messageHandlers.pjskNative.postMessage({ action, ...payload });
+    }
+  } catch (e) {}
+}
+
+async function apiGet(url) {
+  const r = await fetch(url);
+  return await r.json();
+}
+async function apiPost(url, data = {}) {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+  return await r.json();
+}
+
+function appendLogs(items) {
+  if (!items || !items.length) return;
+  const box = document.getElementById("logBox");
+  for (const it of items) {
+    if (it.id != null) {
+      if (it.id <= state.lastLogId) continue;
+      state.lastLogId = it.id;
+    }
+    const div = document.createElement("div");
+    div.className = "log-line log-" + (it.level || "info");
+    div.innerHTML = `<span class="log-ts">[${it.ts}]</span>${escapeHtml(it.msg)}`;
+    box.appendChild(div);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function openExternalUrl(url, triggerBtn) {
+  try {
+    const r = await fetch("/api/open_url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    if (r.ok) {
+      const data = await r.json();
+      if (data && data.ok) return;
+    }
+  } catch (e) {}
+  // Fallback when opened outside WKWebView or before restarting an older backend
+  const inWk = !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pjskNative);
+  if (!inWk) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await copyText(url);
+  appendLogs([{
+    ts: new Date().toTimeString().slice(0, 8) + ".000",
+    level: "warn",
+    msg: `已复制网址到剪贴板: ${url}（重启一次 PJSK Auto 后可一键直开默认浏览器）`,
+  }]);
+  if (triggerBtn) {
+    const prev = triggerBtn.textContent;
+    triggerBtn.textContent = "📋 已复制地址";
+    setTimeout(() => { triggerBtn.textContent = prev; }, 1600);
+  }
+}
+
+function renderIpaSites() {
+  const grid = document.getElementById("ipaSiteGrid");
+  if (!grid) return;
+  grid.innerHTML = IPA_SITES.map((site, idx) => {
+    const tagsHtml = (site.tags || [])
+      .map(t => `<span class="ipa-tag ${escapeHtml(t.cls || "")}">${escapeHtml(t.label)}</span>`)
+      .join("");
+    return `
+      <div class="ipa-site-card">
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div class="ipa-site-head">
+            <div class="ipa-site-name">${escapeHtml(site.name)}</div>
+            <div class="ipa-tags">${tagsHtml}</div>
+          </div>
+          <div class="ipa-site-desc">${escapeHtml(site.desc)}</div>
+          <div class="ipa-site-url" title="${escapeHtml(site.url)}">${escapeHtml(site.url)}</div>
+        </div>
+        <div class="ipa-site-actions">
+          <button class="ipa-open-btn" data-ipa-open="${idx}">🌐 浏览器打开</button>
+          <button class="ipa-copy-btn" data-ipa-copy="${idx}">📋 复制</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderDiffs() {
+  const bar = document.getElementById("diffBar");
+  bar.innerHTML = "";
+  const m = state.selectedMusic;
+  if (!m) return;
+  const zhSuffix = (m.title_zh && m.title_zh !== m.title) ? ` · ${m.title_zh}` : "";
+  document.getElementById("songTitle").textContent = `[${m.id}] ${m.title}${zhSuffix}`;
+  document.getElementById("songMeta").textContent = m.composer || "";
+
+  const available = m.difficulties || [];
+  if (!available.some(d => d.name === state.selectedDiff) && available.length) {
+    state.selectedDiff = available[available.length - 1].name;
+  }
+
+  for (const d of available) {
+    const btn = document.createElement("button");
+    btn.className = `diff-pill ${d.name}` + (d.name === state.selectedDiff ? " active" : "");
+    btn.textContent = `${d.name.toUpperCase()} ${d.level}`;
+    btn.title = `${d.notes} notes`;
+    btn.onclick = () => {
+      state.selectedDiff = d.name;
+      renderDiffs();
+      apiPost("/api/config", { last_music_id: m.id, last_difficulty: d.name });
+      if (chartSim) chartSim.onSongSelectionChanged(m.id, d.name);
+    };
+    bar.appendChild(btn);
+  }
+}
+
+function updateSortDirButton() {
+  const btn = document.getElementById("sortDirBtn");
+  if (!btn) return;
+  const isDesc = state.sortDir === "desc";
+  btn.textContent = isDesc ? "↓ 降序" : "↑ 升序";
+  if (state.sortBy === "level") {
+    btn.title = isDesc ? "难度从高到低（点击切换从低到高）" : "难度从低到高（点击切换从高到低）";
+  } else {
+    btn.title = isDesc ? "最新配信在前（点击切换最早在前）" : "最早配信在前（点击切换最新在前）";
+  }
+}
+
+function updateFilterMeta() {
+  const countEl = document.getElementById("songCountText");
+  const resetBtn = document.getElementById("resetFilterBtn");
+  const unitSel = document.getElementById("filterUnit");
+  if (unitSel) {
+    unitSel.classList.toggle("filtered", state.filterUnit !== "all");
+  }
+  const hasFilter = state.filterUnit !== "all" || state.filterDiff !== "all";
+  if (resetBtn) {
+    resetBtn.style.display = hasFilter ? "inline-block" : "none";
+  }
+  if (!countEl) return;
+  if (!state.songsLoadedOnce) {
+    countEl.textContent = "加载曲库中...";
+    return;
+  }
+  const sortLabel = state.sortBy === "level"
+    ? (state.filterDiff !== "all" ? `${state.filterDiff.toUpperCase()} 难度` : "最高难度")
+    : "配信顺";
+  const arrow = state.sortDir === "desc" ? "↓" : "↑";
+  if (state.catalogTotal > 0 && state.songsTotal !== state.catalogTotal) {
+    countEl.textContent = `命中 ${state.songsTotal} / ${state.catalogTotal} 首 · ${sortLabel} ${arrow}`;
+  } else {
+    countEl.textContent = `共 ${state.songsTotal} 首 · ${sortLabel} ${arrow}`;
+  }
+}
+
+function renderSongList() {
+  const list = document.getElementById("songList");
+  if (!state.songs.length) {
+    list.innerHTML = `<div class="song-empty">${state.songsLoadedOnce ? "没有符合当前筛选条件的曲目" : "正在加载日服曲库..."}</div>`;
+    return;
+  }
+
+  const selId = state.selectedMusic ? state.selectedMusic.id : null;
+  const diffFilter = state.filterDiff;
+  const unitFilter = state.filterUnit;
+  const parts = [];
+
+  for (const m of state.songs) {
+    const diffs = m.difficulties || [];
+    let lvHtml = "";
+    if (diffFilter && diffFilter !== "all") {
+      const target = diffs.find(d => d.name === diffFilter);
+      if (target) {
+        const short = DIFF_SHORT[target.name] || target.name.slice(0, 3).toUpperCase();
+        lvHtml = `<span class="lv-badge ${target.name}">${short} ${target.level}</span>`;
+      }
+    } else {
+      const top = diffs.filter(d => d.name === "master" || d.name === "append");
+      const show = top.length ? top : diffs.slice(-1);
+      lvHtml = show.map(d => {
+        const short = DIFF_SHORT[d.name] || d.name.slice(0, 3).toUpperCase();
+        return `<span class="lv-badge ${d.name}">${short} ${d.level}</span>`;
+      }).join("");
+    }
+
+    const units = m.units || [];
+    let displayUnits = [];
+    if (unitFilter && unitFilter !== "all") {
+      if (units.includes(unitFilter)) displayUnits = [unitFilter];
+    } else {
+      const nonVs = units.filter(u => u !== "vocaloid");
+      displayUnits = nonVs.length ? nonVs.slice(0, 2) : units.slice(0, 1);
+    }
+    const unitHtml = displayUnits
+      .map(u => `<span class="unit-tag ${escapeHtml(u)}">${escapeHtml(UNIT_SHORT[u] || u)}</span>`)
+      .join("");
+
+    const zhLine = (m.title_zh && m.title_zh !== m.title)
+      ? `<span style="color:var(--muted);font-weight:400;margin-left:5px;font-size:11px;">${escapeHtml(m.title_zh)}</span>`
+      : "";
+
+    parts.push(`
+      <div class="song-item${selId === m.id ? " selected" : ""}" data-mid="${m.id}">
+        <div style="min-width:0;">
+          <div class="song-item-title">${escapeHtml(m.title)}${zhLine}</div>
+          <div class="song-item-sub">
+            ${unitHtml}
+            <span class="song-item-id">#${String(m.id).padStart(3, "0")} · ${escapeHtml(m.composer || "")}</span>
+          </div>
+        </div>
+        <div class="song-item-lv">${lvHtml}</div>
+      </div>
+    `);
+  }
+  list.innerHTML = parts.join("");
+}
+
+function drawSparkline() {
+  const cv = document.getElementById("sparkCanvas");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const v = state.lastVerify;
+  if (!v || !v.density_bins || !v.density_bins.length) return;
+  const bins = v.density_bins;
+  const maxV = Math.max(1, ...bins);
+  const bw = W / bins.length;
+  const ratio = state.progress.total_s > 0 ? Math.min(1, state.progress.current_s / state.progress.total_s) : 0;
+
+  for (let i = 0; i < bins.length; i++) {
+    const h = Math.max(3, (bins[i] / maxV) * (H - 10));
+    const x = i * bw;
+    const passed = (i / bins.length) <= ratio && ratio > 0;
+    ctx.fillStyle = passed ? "rgba(57, 197, 187, 0.85)" : "rgba(129, 140, 248, 0.40)";
+    ctx.fillRect(x + 1, H - h, Math.max(1, bw - 2), h);
+  }
+  if (ratio > 0) {
+    ctx.fillStyle = "#f472b6";
+    ctx.fillRect(ratio * W - 1, 0, 2, H);
+  }
+}
+
+function drawLanePreview() {
+  const cv = document.getElementById("laneCanvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const left = parseFloat(document.getElementById("cfgLeft").value) || 0.145;
+  const right = parseFloat(document.getElementById("cfgRight").value) || 0.855;
+  const jy = parseFloat(document.getElementById("cfgJudgeY").value) || 0.805;
+
+  // Draw trapezoid lane guide
+  const topL = W * (0.5 - (right - left) * 0.28);
+  const topR = W * (0.5 + (right - left) * 0.28);
+  const botL = W * left;
+  const botR = W * right;
+  const yPos = H * jy;
+
+  ctx.strokeStyle = "rgba(129,140,248,0.28)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 12; i++) {
+    const tx = topL + ((topR - topL) * i) / 12;
+    const bx = botL + ((botR - botL) * i) / 12;
+    ctx.beginPath();
+    ctx.moveTo(tx, 6);
+    ctx.lineTo(bx, H - 4);
+    ctx.stroke();
+  }
+  // Judgment bar
+  ctx.strokeStyle = "#f472b6";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(botL, yPos);
+  ctx.lineTo(botR, yPos);
+  ctx.stroke();
+
+  // 12 key dots
+  for (let i = 0; i < 12; i++) {
+    const cx = botL + ((botR - botL) * (i + 0.5)) / 12;
+    ctx.fillStyle = "#39c5bb";
+    ctx.beginPath();
+    ctx.arc(cx, yPos, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function populateMaxLevelSelect() {
+  const sel = document.getElementById("autoApMaxLevel");
+  if (!sel || sel.options.length > 1) return;
+  for (let lv = 10; lv <= 38; lv++) {
+    const opt = document.createElement("option");
+    opt.value = String(lv);
+    opt.textContent = `≤ Lv.${lv}`;
+    sel.appendChild(opt);
+  }
+}
+populateMaxLevelSelect();
+
+function hydrateConfig(cfg) {
+  if (!cfg) return;
+  state.config = cfg;
+  const validMode = (cfg.sync_mode === "visual_first_note" || cfg.sync_mode === "manual_first_note")
+    ? cfg.sync_mode
+    : "visual_first_note";
+  document.getElementById("syncMode").value = validMode;
+  document.getElementById("quickLead").value = cfg.lead_ms;
+  document.getElementById("autoApMaxLevel").value = String(cfg.auto_ap_max_level || 0);
+  document.getElementById("cfgLead").value = cfg.lead_ms;
+  document.getElementById("cfgFlickLead").value = cfg.flick_lead_ms;
+  document.getElementById("cfgVisLead").value = cfg.visual_trigger_lead_ms;
+  document.getElementById("cfgLeft").value = cfg.lane_left;
+  document.getElementById("cfgRight").value = cfg.lane_right;
+  document.getElementById("cfgJudgeY").value = cfg.judge_y;
+  document.getElementById("cfgJoySize").value = cfg.joystick_size;
+  drawLanePreview();
+}
+
+async function fetchSongs() {
+  const seq = ++state.fetchSeq;
+  const q = document.getElementById("searchInput").value || "";
+  const params = new URLSearchParams({
+    q,
+    unit: state.filterUnit,
+    difficulty: state.filterDiff,
+    sort_by: state.sortBy,
+    sort_dir: state.sortDir,
+    limit: "0",
+  });
+  const data = await apiGet("/api/songs?" + params.toString());
+  if (seq !== state.fetchSeq) return;
+  state.songs = data.songs || [];
+  state.songById = {};
+  for (const m of state.songs) state.songById[m.id] = m;
+  state.songsTotal = typeof data.total === "number" ? data.total : state.songs.length;
+  state.catalogTotal = typeof data.catalog_total === "number" ? data.catalog_total : state.songsTotal;
+  state.songsLoadedOnce = true;
+  updateFilterMeta();
+  renderSongList();
+}
+
+async function pollState() {
+  try {
+    const s = await apiGet("/api/state?since=" + state.lastLogId);
+    const dot = document.getElementById("statusDot");
+    dot.className = "dot " + (s.status || "idle");
+    const statusTextEl = document.getElementById("statusText");
+    const nextStatusText = s.status_label || "待命中";
+    if (statusTextEl.textContent !== nextStatusText) {
+      statusTextEl.textContent = nextStatusText;
+      if (typeof syncDragRegions === "function") requestAnimationFrame(syncDragRegions);
+    }
+
+    if (!state.configHydrated && s.config) {
+      state.configHydrated = true;
+      state.selectedDiff = s.active_difficulty || "master";
+      hydrateConfig(s.config);
+    }
+    if (s.selected_music && (
+      !state.selectedMusic ||
+      ((s.status === "waiting" || s.status === "playing") &&
+       (state.selectedMusic.id !== s.selected_music.id || state.selectedDiff !== s.active_difficulty))
+    )) {
+      state.selectedMusic = s.selected_music;
+      if (s.active_difficulty) state.selectedDiff = s.active_difficulty;
+      renderDiffs();
+      renderSongList();
+    }
+    if (s.status === "loading") {
+      state.songsLoadedOnce = false;
+    } else if (s.catalog_count > 0 && !state.songsLoadedOnce) {
+      fetchSongs();
+    }
+    if (s.last_verify) {
+      state.lastVerify = s.last_verify;
+      const r = s.last_verify.report;
+      const pct = (100 * r.slide_frames_ok / Math.max(1, r.slide_frames_total)).toFixed(2);
+      document.getElementById("verifySummary").textContent =
+        `${r.is_clean ? "✓ AP全覆盖" : "⚠ 有告警"} · Tap ${r.taps_hit}/${r.taps_total} · Flick ${r.flicks_hit+r.slide_end_flicks_hit}/${r.flicks_total+r.slide_end_flicks_total} · 120Hz ${pct}%`;
+    }
+    if (s.progress) {
+      state.progress = s.progress;
+      document.getElementById("progressText").textContent =
+        `${Number(s.progress.current_s || 0).toFixed(1)}s / ${Number(s.progress.total_s || 0).toFixed(1)}s`;
+    }
+    drawSparkline();
+
+    if (s.env) {
+      document.getElementById("envAx").innerHTML = s.env.accessibility ? '<span class="tag-ok">已授权</span>' : '<span class="tag-no">未授权</span>';
+      document.getElementById("envSc").innerHTML = s.env.screen_recording ? '<span class="tag-ok">已授权</span>' : '<span class="tag-no">未授权</span>';
+      document.getElementById("envGame").innerHTML = s.env.game_running
+        ? `<span class="tag-ok">运行中 (${s.env.game_window[2]}×${s.env.game_window[3]})</span>`
+        : '<span style="color:var(--muted);">未运行</span>';
+    }
+    appendLogs(s.logs);
+    if (chartSim) chartSim.onAppState(s);
+  } catch (e) {}
+}
+
+const chartSim = window.PjskChartSimulator ? new window.PjskChartSimulator() : null;
+
+function switchAppTab(tabName) {
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-pane").forEach(p => {
+    p.classList.toggle("active", p.id === "tab-" + tabName);
+  });
+  if (tabName === "settings") drawLanePreview();
+  if (chartSim) {
+    chartSim.setVisible(tabName === "sim");
+    if (tabName === "sim" && state.selectedMusic && !chartSim.liveActive) {
+      chartSim.loadChart(state.selectedMusic.id, state.selectedDiff);
+    }
+  }
+}
+window.switchAppTab = switchAppTab;
+
+// Event bindings
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.onclick = () => switchAppTab(btn.dataset.tab);
+});
+
+const sparkWrap = document.getElementById("sparkWrap");
+if (sparkWrap) {
+  sparkWrap.onclick = () => switchAppTab("sim");
+}
+
+let searchTimer = null;
+document.getElementById("searchInput").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(fetchSongs, 160);
+});
+
+document.getElementById("filterUnit").onchange = (e) => {
+  state.filterUnit = e.target.value || "all";
+  updateFilterMeta();
+  fetchSongs();
+};
+
+document.getElementById("sortBy").onchange = (e) => {
+  state.sortBy = e.target.value || "release";
+  updateSortDirButton();
+  updateFilterMeta();
+  fetchSongs();
+};
+
+document.getElementById("sortDirBtn").onclick = () => {
+  state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+  updateSortDirButton();
+  updateFilterMeta();
+  fetchSongs();
+};
+
+document.getElementById("diffFilterBar").addEventListener("click", (e) => {
+  const chip = e.target.closest(".diff-chip");
+  if (!chip) return;
+  const diff = chip.dataset.diff || "all";
+  if (state.filterDiff === diff) return;
+  state.filterDiff = diff;
+  document.querySelectorAll("#diffFilterBar .diff-chip").forEach(el => {
+    el.classList.toggle("active", el.dataset.diff === diff);
+  });
+  updateFilterMeta();
+  fetchSongs();
+});
+
+document.getElementById("resetFilterBtn").onclick = () => {
+  state.filterUnit = "all";
+  state.filterDiff = "all";
+  document.getElementById("filterUnit").value = "all";
+  document.querySelectorAll("#diffFilterBar .diff-chip").forEach(el => {
+    el.classList.toggle("active", el.dataset.diff === "all");
+  });
+  updateFilterMeta();
+  fetchSongs();
+};
+
+document.getElementById("songList").addEventListener("click", (e) => {
+  const item = e.target.closest(".song-item");
+  if (!item) return;
+  const mid = parseInt(item.dataset.mid, 10);
+  const m = state.songById[mid];
+  if (!m) return;
+  state.selectedMusic = m;
+  if (state.filterDiff !== "all" && (m.difficulties || []).some(d => d.name === state.filterDiff)) {
+    state.selectedDiff = state.filterDiff;
+  }
+  renderSongList();
+  renderDiffs();
+  apiPost("/api/config", { last_music_id: m.id, last_difficulty: state.selectedDiff });
+  if (chartSim) chartSim.onSongSelectionChanged(m.id, state.selectedDiff);
+});
+
+document.getElementById("refreshBtn").onclick = async () => {
+  const btn = document.getElementById("refreshBtn");
+  state.songsLoadedOnce = false;
+  flashButton(btn, "…", "loading", 1200);
+  await apiPost("/api/refresh_catalog");
+  showToast("正在后台同步最新日服曲库...", "info", 2400);
+};
+updateSortDirButton();
+document.getElementById("clearLogBtn").onclick = () => {
+  document.getElementById("logBox").innerHTML = "";
+  showToast("运行日志已清空", "info", 1500);
+};
+
+function showToast(msg, level = "info", durationMs = 3000) {
+  const stack = document.getElementById("toastStack");
+  if (!stack || !msg) return;
+  const icons = { ok: "✓", warn: "⚠", error: "✕", info: "●" };
+  const item = document.createElement("div");
+  item.className = `toast-item ${level}`;
+  item.innerHTML = `<span class="toast-icon">${icons[level] || "●"}</span><span>${escapeHtml(msg)}</span>`;
+  stack.appendChild(item);
+  while (stack.children.length > 4) {
+    stack.removeChild(stack.firstChild);
+  }
+  requestAnimationFrame(() => item.classList.add("show"));
+  setTimeout(() => {
+    item.classList.remove("show");
+    setTimeout(() => item.remove(), 220);
+  }, durationMs);
+}
+
+function flashButton(btn, tempText, kind = "ok", durationMs = 1800) {
+  if (!btn) return;
+  if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+  if (btn._flashTimer) {
+    clearTimeout(btn._flashTimer);
+    btn._flashTimer = null;
+  }
+  btn.classList.remove("is-ok", "is-err", "is-loading");
+  if (kind === "ok") btn.classList.add("is-ok");
+  else if (kind === "err") btn.classList.add("is-err");
+  else if (kind === "loading") btn.classList.add("is-loading");
+  if (tempText != null) btn.textContent = tempText;
+  if (typeof syncDragRegions === "function") requestAnimationFrame(syncDragRegions);
+  if (durationMs > 0) {
+    btn._flashTimer = setTimeout(() => {
+      btn.classList.remove("is-ok", "is-err", "is-loading");
+      btn.textContent = btn.dataset.origLabel;
+      btn._flashTimer = null;
+      if (typeof syncDragRegions === "function") requestAnimationFrame(syncDragRegions);
+    }, durationMs);
+  }
+}
+
+function setButtonsLoading(btns, loadingText) {
+  for (const btn of btns) {
+    if (!btn) continue;
+    if (!btn.dataset.origLabel) btn.dataset.origLabel = btn.textContent;
+    if (btn._flashTimer) {
+      clearTimeout(btn._flashTimer);
+      btn._flashTimer = null;
+    }
+    btn.disabled = true;
+    btn.classList.remove("is-ok", "is-err");
+    btn.classList.add("is-loading");
+    btn.textContent = loadingText;
+  }
+  if (typeof syncDragRegions === "function") requestAnimationFrame(syncDragRegions);
+}
+
+function finishButtons(btns, finalText, kind = "ok", durationMs = 2000) {
+  for (const btn of btns) {
+    if (!btn) continue;
+    btn.disabled = false;
+    flashButton(btn, finalText, kind, durationMs);
+  }
+}
+
+document.getElementById("syncMode").onchange = (e) => {
+  apiPost("/api/config", { sync_mode: e.target.value });
+  showToast(
+    e.target.value === "visual_first_note" ? "已切换为：视觉首音自动捕获" : "已切换为：手动首音同步 (F8)",
+    "info",
+    1800
+  );
+};
+document.getElementById("quickLead").onchange = (e) => {
+  const v = parseFloat(e.target.value);
+  if (!isNaN(v)) {
+    document.getElementById("cfgLead").value = v;
+    apiPost("/api/config", { lead_ms: v });
+    showToast(`全局提前量已更新为 ${v}ms`, "info", 1600);
+  }
+};
+
+["cfgLeft", "cfgRight", "cfgJudgeY"].forEach(id => {
+  document.getElementById(id).addEventListener("input", drawLanePreview);
+});
+
+async function saveConfigFromForm(silentToast = false) {
+  const raw = {
+    lead_ms: parseFloat(document.getElementById("cfgLead").value),
+    flick_lead_ms: parseFloat(document.getElementById("cfgFlickLead").value),
+    visual_trigger_lead_ms: parseFloat(document.getElementById("cfgVisLead").value),
+    lane_left: parseFloat(document.getElementById("cfgLeft").value),
+    lane_right: parseFloat(document.getElementById("cfgRight").value),
+    judge_y: parseFloat(document.getElementById("cfgJudgeY").value),
+    joystick_size: parseFloat(document.getElementById("cfgJoySize").value),
+  };
+  const patch = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "number" && !Number.isNaN(v)) patch[k] = v;
+  }
+  const res = await apiPost("/api/config", patch);
+  if (res && res.ok) {
+    hydrateConfig(res.config);
+    appendLogs([{ ts: new Date().toTimeString().slice(0,8)+".000", level: "ok", msg: "参数已保存。" }]);
+    if (!silentToast) {
+      flashButton(document.getElementById("saveCfgBtn"), "✓ 参数已保存", "ok", 1800);
+      showToast("参数已保存到 config.json", "ok", 2200);
+    }
+  } else if (!silentToast) {
+    flashButton(document.getElementById("saveCfgBtn"), "✕ 保存失败", "err", 2000);
+    showToast(`保存参数失败: ${(res && res.error) || "未知错误"}`, "error", 3500);
+  }
+  return res;
+}
+
+document.getElementById("saveCfgBtn").onclick = () => saveConfigFromForm(false);
+
+document.getElementById("preset169").onclick = async () => {
+  const btn = document.getElementById("preset169");
+  const r = await apiPost("/api/preset", { width: 1920, height: 1080 });
+  if (r && r.ok) {
+    hydrateConfig(r.config);
+    flashButton(btn, "✓ 已套用 16:9", "ok", 1600);
+    showToast("已套用 16:9 判定线预设（可点击写入键位生效）", "ok", 2400);
+    pollState();
+  }
+};
+document.getElementById("preset43").onclick = async () => {
+  const btn = document.getElementById("preset43");
+  const r = await apiPost("/api/preset", { width: 1440, height: 1080 });
+  if (r && r.ok) {
+    hydrateConfig(r.config);
+    flashButton(btn, "✓ 已套用 4:3", "ok", 1600);
+    showToast("已套用 4:3 判定线预设（可点击写入键位生效）", "ok", 2400);
+    pollState();
+  }
+};
+
+async function doInstallKeymap() {
+  const btns = [
+    document.getElementById("quickKeymapBtn"),
+    document.getElementById("installKeymapBtn"),
+  ];
+  setButtonsLoading(btns, "🎮 写入中...");
+  try {
+    await saveConfigFromForm(true);
+    const res = await apiPost("/api/install_keymap");
+    pollState();
+    if (res && res.ok) {
+      finishButtons(btns, "✓ 已写入键位", "ok", 2200);
+      showToast("已写入 PlayCover 12 轨键位（如游戏运行中，重启后按 ⌘K 可核对）", "ok", 3800);
+    } else {
+      finishButtons(btns, "✕ 写入失败", "err", 2400);
+      showToast(`写入键位失败: ${(res && res.error) || "未知错误"}`, "error", 4200);
+    }
+  } catch (err) {
+    finishButtons(btns, "✕ 写入异常", "err", 2400);
+    showToast(`写入键位异常: ${err}`, "error", 4200);
+  }
+}
+document.getElementById("installKeymapBtn").onclick = doInstallKeymap;
+document.getElementById("quickKeymapBtn").onclick = doInstallKeymap;
+
+document.getElementById("installBridgeBtn").onclick = async () => {
+  const btn = document.getElementById("installBridgeBtn");
+  setButtonsLoading([btn], "🔧 覆盖中...");
+  try {
+    const res = await apiPost("/api/install_bridge");
+    pollState();
+    if (res && res.ok) {
+      finishButtons([btn], "✓ 已覆盖触控桥", "ok", 2400);
+      showToast("PlayTools 10 指触控桥已成功覆盖安装！请重启游戏本体（勿从 PlayCover 界面启动）", "ok", 4500);
+    } else {
+      finishButtons([btn], "✕ 覆盖失败", "err", 2600);
+      showToast(`覆盖触控桥失败: ${(res && res.error) || "请查看运行日志"}`, "error", 5000);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 覆盖异常", "err", 2600);
+    showToast(`覆盖触控桥异常: ${err}`, "error", 4500);
+  }
+};
+
+document.getElementById("verifyBtn").onclick = async () => {
+  if (!state.selectedMusic) {
+    showToast("请先在曲库中选择一首曲目", "warn", 2200);
+    return;
+  }
+  const btn = document.getElementById("verifyBtn");
+  setButtonsLoading([btn], "⏳ 校验中...");
+  try {
+    const res = await apiPost("/api/verify", { music_id: state.selectedMusic.id, difficulty: state.selectedDiff });
+    pollState();
+    if (res && res.ok && res.verify) {
+      const r = res.verify.report;
+      const pct = (100 * r.slide_frames_ok / Math.max(1, r.slide_frames_total)).toFixed(2);
+      if (r.is_clean) {
+        finishButtons([btn], "✓ 校验通过", "ok", 2000);
+        showToast(`校验通过 · Tap ${r.taps_hit}/${r.taps_total} · 120Hz 覆盖 ${pct}%`, "ok", 3200);
+      } else {
+        finishButtons([btn], "⚠ 有告警", "err", 2200);
+        showToast(`校验完成（有 ${r.warnings.length} 条告警）· 120Hz 覆盖 ${pct}%`, "warn", 3600);
+      }
+    } else {
+      finishButtons([btn], "✕ 校验失败", "err", 2200);
+      showToast(`校验失败: ${(res && res.error) || "未知错误"}`, "error", 3800);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 校验异常", "err", 2200);
+    showToast(`校验异常: ${err}`, "error", 3800);
+  }
+};
+
+document.getElementById("startBtn").onclick = async () => {
+  if (!state.selectedMusic) {
+    showToast("请先在曲库中选择一首曲目", "warn", 2200);
+    return;
+  }
+  const btn = document.getElementById("startBtn");
+  setButtonsLoading([btn], "⏳ 准备中...");
+  try {
+    await apiPost("/api/config", {
+      sync_mode: document.getElementById("syncMode").value,
+      lead_ms: parseFloat(document.getElementById("quickLead").value),
+    });
+    const res = await apiPost("/api/start", { music_id: state.selectedMusic.id, difficulty: state.selectedDiff });
+    pollState();
+    if (res && res.ok) {
+      finishButtons([btn], "▶ 已待命", "ok", 1400);
+      showToast(`已启动 [${state.selectedMusic.title}] (${state.selectedDiff.toUpperCase()})`, "info", 2500);
+    } else {
+      finishButtons([btn], "✕ 启动失败", "err", 2200);
+      showToast((res && res.error) || "启动演奏失败，请查看权限与日志", "error", 4200);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 启动异常", "err", 2200);
+    showToast(`启动演奏异常: ${err}`, "error", 3800);
+  }
+};
+
+document.getElementById("autoApMaxLevel").onchange = (e) => {
+  const lv = parseInt(e.target.value, 10) || 0;
+  apiPost("/api/config", { auto_ap_max_level: lv });
+  showToast(lv > 0 ? `连续未AP上限已设为 ≤ Lv.${lv}` : "连续未AP难度上限已取消", "info", 1800);
+};
+
+document.getElementById("autoApBtn").onclick = async () => {
+  const btn = document.getElementById("autoApBtn");
+  const maxLevel = parseInt(document.getElementById("autoApMaxLevel").value, 10) || 0;
+  setButtonsLoading([btn], "⏳ 启动中...");
+  try {
+    await apiPost("/api/config", {
+      lead_ms: parseFloat(document.getElementById("quickLead").value),
+      auto_ap_max_level: maxLevel,
+    });
+    const res = await apiPost("/api/auto_ap/start", {
+      difficulty: "auto",
+      max_retries: 3,
+      max_songs: 0,
+      max_level: maxLevel,
+    });
+    pollState();
+    if (res && res.ok) {
+      finishButtons([btn], "🔁 已启动", "ok", 1400);
+      showToast("已启动连续自动 AP（按 F9 或 Esc 随时急停）", "info", 2800);
+    } else {
+      finishButtons([btn], "✕ 启动失败", "err", 2200);
+      showToast((res && res.error) || "无法启动连续自动 AP", "error", 4200);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 启动异常", "err", 2200);
+    showToast(`连续未AP启动异常: ${err}`, "error", 3800);
+  }
+};
+
+document.getElementById("autoStoryBtn").onclick = async () => {
+  const btn = document.getElementById("autoStoryBtn");
+  setButtonsLoading([btn], "⏳ 启动中...");
+  try {
+    const res = await apiPost("/api/auto_story/start", { max_chapters: 0 });
+    pollState();
+    if (res && res.ok) {
+      finishButtons([btn], "📖 已启动", "ok", 1400);
+      showToast("已启动自动阅读剧情（按 F9 或 Esc 随时急停）", "info", 2800);
+    } else {
+      finishButtons([btn], "✕ 启动失败", "err", 2200);
+      showToast((res && res.error) || "无法启动自动阅读剧情", "error", 4200);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 启动异常", "err", 2200);
+    showToast(`自动读剧情启动异常: ${err}`, "error", 3800);
+  }
+};
+
+document.getElementById("stopBtn").onclick = async () => {
+  const btn = document.getElementById("stopBtn");
+  await apiPost("/api/stop");
+  pollState();
+  flashButton(btn, "■ 已停止", "ok", 1200);
+  showToast("已停止当前任务并释放全部按键", "warn", 2200);
+};
+
+document.getElementById("pinBtn").onclick = () => {
+  state.pinned = !state.pinned;
+  document.getElementById("pinBtn").classList.toggle("active", state.pinned);
+  postNative("setAlwaysOnTop", { value: state.pinned });
+  showToast(state.pinned ? "窗口已置顶" : "已取消窗口置顶", "info", 1600);
+};
+document.getElementById("openAxBtn").onclick = () => postNative("openAccessibility");
+document.getElementById("openPlayCoverBtn").onclick = () => postNative("openPlayCover");
+const gotoIpaTabBtn = document.getElementById("gotoIpaTabBtn");
+if (gotoIpaTabBtn) gotoIpaTabBtn.onclick = () => switchAppTab("ipa");
+const ipaOpenPlayCoverBtn = document.getElementById("ipaOpenPlayCoverBtn");
+if (ipaOpenPlayCoverBtn) ipaOpenPlayCoverBtn.onclick = () => postNative("openPlayCover");
+
+renderIpaSites();
+
+document.querySelectorAll(".ipa-copy-chip").forEach(chip => {
+  chip.addEventListener("click", async () => {
+    const val = chip.dataset.copy || "";
+    if (!val) return;
+    await copyText(val);
+    chip.classList.add("copied");
+    const codeEl = chip.querySelector("code");
+    const prev = codeEl ? codeEl.textContent : "";
+    if (codeEl) codeEl.textContent = "已复制 ✓";
+    setTimeout(() => {
+      chip.classList.remove("copied");
+      if (codeEl) codeEl.textContent = prev;
+    }, 1200);
+  });
+});
+
+const ipaSiteGrid = document.getElementById("ipaSiteGrid");
+if (ipaSiteGrid) {
+  ipaSiteGrid.addEventListener("click", async (e) => {
+    const openBtn = e.target.closest("[data-ipa-open]");
+    if (openBtn) {
+      const site = IPA_SITES[parseInt(openBtn.dataset.ipaOpen, 10)];
+      if (site) await openExternalUrl(site.url, openBtn);
+      return;
+    }
+    const copyBtn = e.target.closest("[data-ipa-copy]");
+    if (copyBtn) {
+      const site = IPA_SITES[parseInt(copyBtn.dataset.ipaCopy, 10)];
+      if (!site) return;
+      await copyText(site.url);
+      const prev = copyBtn.textContent;
+      copyBtn.classList.add("copied");
+      copyBtn.textContent = "✓ 已复制";
+      setTimeout(() => {
+        copyBtn.classList.remove("copied");
+        copyBtn.textContent = prev;
+      }, 1300);
+    }
+  });
+}
+
+// Sync exact header & button bounds to native DraggableWindow so window drag triggers synchronously on mouseDown
+const headerEl = document.querySelector(".header");
+function syncDragRegions() {
+  if (!headerEl) return;
+  const hr = headerEl.getBoundingClientRect();
+  const pad = 3;
+  const excludeRects = [];
+  headerEl.querySelectorAll("button, input, select, a, .icon-btn").forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      excludeRects.push({
+        x: r.left - pad,
+        y: r.top - pad,
+        w: r.width + pad * 2,
+        h: r.height + pad * 2,
+      });
+    }
+  });
+  postNative("updateDragRegions", {
+    headerBottom: hr.bottom + 4,
+    excludeRects,
+  });
+}
+if (headerEl) {
+  syncDragRegions();
+  window.addEventListener("resize", syncDragRegions);
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(syncDragRegions);
+    ro.observe(headerEl);
+    const headerRight = headerEl.querySelector(".header-right");
+    if (headerRight) ro.observe(headerRight);
+  }
+  // Re-sync after fonts/status text settle
+  setTimeout(syncDragRegions, 250);
+  setTimeout(syncDragRegions, 1000);
+}
+
+pollState();
+setInterval(pollState, 650);
+</script>
+<div id="toastStack" class="toast-stack" aria-live="polite"></div>
+</body>
+</html>
