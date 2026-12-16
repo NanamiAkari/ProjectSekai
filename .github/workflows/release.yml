@@ -55,28 +55,72 @@ jobs:
           SUM_FILE="dist/SHA256SUMS.txt"
 
           cat > dist/RELEASE_NOTES.md << 'EOF'
-          ## PJSK AUTO · macOS PlayCover 多指触控与自动 AP 调度台
+          # PJSK AUTO · macOS PlayCover 10 指原生触控与自动 AP 调度台
 
-          面向《世界计划 彩色舞台 feat. 初音未来》日服（`com.sega.pjsekai`）在 **Apple Silicon macOS + PlayCover 3.x** 环境下的桌面级自动演奏、3D/2D 谱面模拟、自动连续 AP 与自动读剧情工具。
+          面向《世界计划 彩色舞台 feat. 初音未来（Project Sekai: Colorful Stage!）》日服（`com.sega.pjsekai`）在 **Apple Silicon macOS + PlayCover 3.x** 环境下的桌面级自动演奏、3D/2D 谱面模拟、自动连续 AP 与自动读剧情工具。
 
-          > ⚠️ **使用与合规提醒**：请仅在**单人模式（ひとりでライブ）或个人技术实验**中使用，**切勿用于排位赛（ランクマッチ）、多人协力或活动冲榜**。
+          > ⚠️ **使用与合规提醒**：本项目仅用于**单人模式（ひとりでライブ）或个人技术实验 / 音游判定研究**，**切勿用于排位赛（ランクマッチ）、多人协力或活动冲榜**，避免影响其他玩家体验或触发官方风控。
 
-          ### 下载与快速安装（macOS arm64）
-          1. 下载下方附件 `PJSK-Auto-*-macOS-arm64.zip` 并解压到任意固定目录（**不要把 `PJSK Auto.app` 单独拖出文件夹**）。
-          2. 首次运行**双击 `首次安装.command`**（或在终端执行 `xattr -dr com.apple.quarantine . && bash setup.sh`），自动完成隔离属性清理与本地 `.venv` 依赖安装并打开应用。
-          3. 在「系统设置 → 隐私与安全性」中为 **`PJSK Auto`** 授予 **辅助功能** 与 **录屏与系统录音** 权限。
-          4. 打开应用后点击顶部 **「🔧 覆盖触控桥」**，随后**重启一次游戏本体**即可启用 10 指原生 `UITouch` 触控桥（日常请直接启动游戏本体，勿经 PlayCover 界面点击启动以免框架被静默还原）。
+          ---
 
-          ### 核心亮点
-          - **10 指原生 `UITouch` 触控桥**：Mac Catalyst 动态库重导出封装 `PlayTools.framework`，通过 `127.0.0.1:27182` UDP 驱动 10 指独立触点池，稳定覆盖至 Lv.38 高难 APPEND 谱面。
-          - **高玩零抢判多指规划器**：支持扫键续按、防松手抢尾判、高频闪电条静按 / 多指铺手（`vib_pad`）、细弯交叉条双指包夹与 83Hz 椭圆擦键 / 定向斜扫。
-          - **3D/2D 谱面模拟器 + AI 10 指叠加**：支持离线预览、实时打歌跟随、流速/倍速/镜像切换以及官方 `.sus` 批量缓存与拖拽导入。
-          - **`#TIL` 变速视觉首音对齐 & Vision OCR 自动连续 AP**：流速无关精确消元监测线自适应，自动识别未 AP 曲目、拦截消耗水晶弹窗并在结算后自适应微调提前量。
+          ## 1. 下载说明（请选择下方附件）
 
-          ### 系统要求
-          - Apple Silicon Mac（M1 / M2 / M3 / M4），macOS 14+
-          - PlayCover 3.x + 《世界计划》日服（`com.sega.pjsekai`）
-          - Xcode Command Line Tools（用于编译本机 `PlayTools.framework` 触控桥与 Vision OCR 辅助程序）
+          - **`PJSK-Auto-v1.0.0-macOS-arm64.zip`（推荐下载）**：完整可执行桌面发行包，内置已编译签名的原生 **`PJSK Auto.app`**、`首次安装.command`、`setup.sh`、10 指触控桥源码（`playtools_bridge/`）与完整 Python 引擎（`src/`）。
+          - **`SHA256SUMS.txt`**：发行包校验文件，可在终端通过 `shasum -a 256 -c SHA256SUMS.txt` 核对完整性。
+          - 下方的 `Source code (zip / tar.gz)` 为 GitHub 自动打包的源码快照，普通用户直接下载上面的 **`PJSK-Auto-*-macOS-arm64.zip`** 即可。
+
+          ---
+
+          ## 2. 系统要求
+
+          - **硬件与系统**：Apple Silicon Mac（M1 / M2 / M3 / M4），macOS 14.0+
+          - **游戏环境**：已安装 **PlayCover 3.x** 并导入《世界计划》日服（`com.sega.pjsekai`）已砸壳 IPA
+          - **编译工具**：Xcode Command Line Tools（安装 10 指触控桥和 Apple Vision OCR 需要；若本机未安装，运行首次安装脚本时会自动提示安装）
+
+          ---
+
+          ## 3. 首次安装与启动步骤
+
+          1. **完整解压**：将 `PJSK-Auto-v1.0.0-macOS-arm64.zip` 解压到任意固定目录（例如 `~/Applications/PJSK-Auto` 或桌面文件夹）。
+             > ⚠️ **切勿把 `PJSK Auto.app` 单独拖出解压目录**，必须与同目录的 `src/`、`playtools_bridge/`、`config.json` 放在一起。
+          2. **运行首次初始化**：双击目录中的 **`首次安装.command`**（或在解压目录打开终端运行 `xattr -dr com.apple.quarantine . && bash setup.sh`）。
+             - 脚本会自动清理 macOS 下载隔离属性、创建独立 `.venv` 虚拟环境、安装 `pillow / numpy / requests`，完成后自动打开 `PJSK Auto.app`。
+             - 若双击 `.command` 提示“无法打开未验证开发者”，右键文件 → 点击 **打开** 即可。
+          3. **授予 macOS 系统权限**：打开「系统设置 → 隐私与安全性」，为 **`PJSK Auto`**（若走命令行运行则给终端）授予：
+             - **辅助功能**（用于热键监听、窗口聚焦与兼容通道输入）
+             - **录屏与系统录音**（用于视觉首音自动捕获与 Vision OCR 识别选歌/结算页）
+          4. **安装 10 指原生触控桥（强烈推荐）**：
+             - 点击应用顶部工具栏的 **「🔧 覆盖触控桥」**（或在终端执行 `bash playtools_bridge/install_bridge.sh`），完成后**重启一次游戏本体**。
+             - **日常启动游戏请直接打开游戏本体**（Spotlight 聚焦搜索 `プロジェクトセカイ`，或执行 `open ~/Library/Containers/io.playcover.PlayCover/Applications/com.sega.pjsekai.app`），**不要通过 PlayCover.app 界面点击启动**，否则 PlayCover 会静默把 `PlayTools.framework` 还原为原版。若不慎还原，再点一次「🔧 覆盖触控桥」并重启游戏即可。
+
+          ---
+
+          ## 4. 本版本核心功能亮点
+
+          - **10 指原生 `UITouch` 触控桥**：以 Mac Catalyst 动态库重导出封装方式替换 `PlayTools.framework`，通过 `127.0.0.1:27182` UDP 驱动干净的 10 指独立 `UITouch` 池，彻底解决原版 PlayTools 单鼠标无法交叉滑条、`PTFakeMetaTouch` 泄漏与 `+40ms` 摇杆延迟问题，最高稳定覆盖 **Lv.38 APPEND** 谱面。
+          - **高玩手法零抢判规划器**：内置扫键续按（Trace Sweep）、防松手抢普通长条尾判、高频闪电条静按与全屏振动条多指铺手（`vib_pad`）、细弯/交叉/锁手/「敷」长条前后双指包夹、以及 83Hz 椭圆擦键与定向斜扫（`trace_flick_rub` / `trace_flick_sweep`），全库 339+ 张真实谱面零抢判审计通过。
+          - **3D/2D 谱面模拟器 + AI 10 指叠加**：支持离线预览、实时打歌同步跟随、流速/倍速/镜像切换、叠加查看 AI 10 指真实落点，支持官方 `.sus` 谱面单曲/批量缓存与拖拽导入。
+          - **`#TIL` 开头变速视觉首音对齐**：依据官方 3D 下落方程动态调整首音监测线，任意玩家流速下对 `0.5× / 0.6× / 0.72× / 0.75×` 开头变速谱面零偏差触发。
+          - **Vision OCR 自动连续 AP & 自动读剧情**：自动识别未 AP 曲目与高亮难度 → 拦截消耗水晶弹窗 → 视觉同步演奏 → 结算页解析 AP 与 FAST/LATE/FLICK，未 AP 自动微调 `visual_trigger_lead_ms` 并重试，AP 后自动落盘最佳参数并切下一首（演奏中随时按 `F9` 或 `Esc` 急停）。
+          - **跨语种模糊搜歌**：自动同步日服全量曲库与多语种译名，支持日文原名、简繁中文、作曲名与常见社区别名搜索（如 `大怪兽`、`暴走p`、`暗锅`、`六兆年`）。
+
+          ---
+
+          ## 5. 时序微调速查（游戏内开启 FAST / LATE 表示）
+
+          - **视觉首音同步（推荐，保持 `lead_ms = 0`）**：
+            - 整体偏 **LATE（慢）** → **减小** `视觉捕获提前量 (visual_trigger_lead_ms)`（每次 `-2 ~ -5ms`，更早发触控）
+            - 整体偏 **FAST（快）** → **增大** `视觉捕获提前量 (visual_trigger_lead_ms)`（每次 `+2 ~ +5ms`，更晚发触控）
+          - **手动首音同步（第一键到线按 `F8`）**：
+            - 偏 **LATE** → 增大 `lead_ms`；偏 **FAST** → 减小 `lead_ms`。
+
+          ---
+
+          ## 6. 常见问题排查
+
+          - **双击 `PJSK Auto.app` 提示已损坏或无法打开**：运行 `xattr -dr com.apple.quarantine .` 清除 macOS 下载隔离属性即可。
+          - **打交叉长条突然大量 MISS**：请检查顶部日志是否出现 `已预连接 PlayTools 原生多指触控桥`；若未连接，通常是误从 PlayCover.app 界面启动游戏导致框架被还原，重新点击 **「🔧 覆盖触控桥」** 并直接启动游戏本体即可恢复。
+          - **视觉首音不触发或 OCR 无反应**：请确认在「系统设置 → 隐私与安全性 → 录屏与系统录音」中已勾选 `PJSK Auto`，勾选后重启一次应用生效。
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
