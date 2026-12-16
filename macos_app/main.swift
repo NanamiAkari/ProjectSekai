@@ -79,14 +79,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var serverProcess: Process?
     var serverPort: Int = 17839
 
-    private func resolveProjectRoot() -> URL {
-        // PJSK Auto.app sits inside /Users/dengdeng/ProjectSekai (or wherever the user keeps it)
+    private func resolveProjectRoot() -> URL? {
+        // PJSK Auto.app sits directly inside the project / release folder alongside src/web_server.py
+        let fm = FileManager.default
         let bundleDir = Bundle.main.bundleURL.deletingLastPathComponent()
-        let candidate = bundleDir.appendingPathComponent("src/web_server.py")
-        if FileManager.default.fileExists(atPath: candidate.path) {
+        let direct = bundleDir.appendingPathComponent("src/web_server.py")
+        if fm.fileExists(atPath: direct.path) {
             return bundleDir
         }
-        return URL(fileURLWithPath: "/Users/dengdeng/ProjectSekai")
+        // Fallback: check one level up (e.g. if placed in a subdirectory)
+        let parentDir = bundleDir.deletingLastPathComponent()
+        let parentCandidate = parentDir.appendingPathComponent("src/web_server.py")
+        if fm.fileExists(atPath: parentCandidate.path) {
+            return parentDir
+        }
+        return nil
+    }
+
+    private func pythonHasDeps(_ pythonPath: String) -> Bool {
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: pythonPath) else { return false }
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: pythonPath)
+        check.arguments = ["-c", "import PIL, numpy, requests"]
+        check.standardOutput = FileHandle.nullDevice
+        check.standardError = FileHandle.nullDevice
+        do {
+            try check.run()
+            check.waitUntilExit()
+            return check.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    private func resolvePythonExecutable(root: URL) -> String? {
+        var candidates: [String] = [
+            root.appendingPathComponent(".venv/bin/python3").path,
+            root.appendingPathComponent("venv/bin/python3").path,
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3",
+        ]
+        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in pathEnv.split(separator: ":") {
+                let p = String(dir) + "/python3"
+                if !candidates.contains(p) { candidates.append(p) }
+            }
+        }
+        // First pass: pick the first executable that already has pillow/numpy/requests installed
+        for path in candidates {
+            if pythonHasDeps(path) {
+                return path
+            }
+        }
+        // Second pass: return any existing python3 so the error message can explain missing deps
+        let fm = FileManager.default
+        return candidates.first { fm.isExecutableFile(atPath: $0) }
+    }
+
+    private func showStartupError(title: String, detail: String) {
+        let escapedTitle = title
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        let escapedDetail = detail
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        let html = """
+        <!doctype html><html><head><meta charset="utf-8"><style>
+        body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0e1019;color:#eef1ff;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:28px;box-sizing:border-box;}
+        .box{max-width:600px;background:rgba(24,27,42,0.92);border:1px solid rgba(244,114,182,0.45);border-radius:14px;padding:22px 24px;line-height:1.7;}
+        h2{margin:0 0 10px;font-size:17px;color:#f9a8d4;}
+        pre{margin:12px 0 0;padding:12px;border-radius:9px;background:#090b13;color:#99f6e4;font-family:"SF Mono",Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text;}
+        </style></head><body><div class="box"><h2>\(escapedTitle)</h2><pre>\(escapedDetail)</pre></div></body></html>
+        """
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.loadHTMLString(html, baseURL: nil)
+        }
     }
 
     private func findFreePort() -> Int {
@@ -118,9 +189,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     private func startBackend(completion: @escaping (String) -> Void) {
         serverPort = findFreePort()
-        let root = resolveProjectRoot()
+        guard let root = resolveProjectRoot() else {
+            showStartupError(
+                title: "未找到 PJSK AUTO 引擎目录",
+                detail: "请保持「PJSK Auto.app」与解压目录中的 src/、playtools_bridge/ 等文件位于同一文件夹内，切勿单独拖出 .app 运行。"
+            )
+            return
+        }
+        guard let pythonPath = resolvePythonExecutable(root: root) else {
+            showStartupError(
+                title: "未找到 Python 3 运行环境",
+                detail: "请先双击同目录的「首次安装.command」（或在终端运行 bash setup.sh）完成环境配置。"
+            )
+            return
+        }
+
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        proc.executableURL = URL(fileURLWithPath: pythonPath)
         proc.currentDirectoryURL = root
         proc.arguments = [
             "-u", "-m", "src.web_server",
@@ -132,32 +217,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        let extraPaths = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = (env["PATH"] ?? "").isEmpty ? extraPaths : "\(extraPaths):\(env["PATH"]!)"
         proc.environment = env
 
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
 
         do {
             try proc.run()
             self.serverProcess = proc
         } catch {
-            NSLog("Failed to launch Python backend: \(error)")
+            showStartupError(
+                title: "无法启动本地 Python 引擎",
+                detail: "解释器: \(pythonPath)\n错误: \(error.localizedDescription)\n\n请先双击「首次安装.command」或在终端执行 bash setup.sh。"
+            )
             return
         }
 
         let targetURL = "http://127.0.0.1:\(serverPort)/"
-        DispatchQueue.global(qos: .userInitiated).async {
-            let handle = pipe.fileHandleForReading
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let handle = outPipe.fileHandleForReading
             var buffer = Data()
-            let deadline = Date().addingTimeInterval(6.0)
+            var isReady = false
+            let deadline = Date().addingTimeInterval(10.0)
             while Date() < deadline {
                 let chunk = handle.availableData
                 if chunk.isEmpty { break }
                 buffer.append(chunk)
                 if let text = String(data: buffer, encoding: .utf8), text.contains("READY ") {
+                    isReady = true
                     break
                 }
+            }
+            if !isReady && !proc.isRunning {
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                self?.showStartupError(
+                    title: "本地引擎启动失败（可能缺少 Python 依赖）",
+                    detail: "请先双击同目录的「首次安装.command」（或在终端执行 bash setup.sh）安装依赖。\n\n使用解释器: \(pythonPath)\n退出码: \(proc.terminationStatus)\n\n\(errText)"
+                )
+                return
             }
             DispatchQueue.main.async {
                 completion(targetURL)

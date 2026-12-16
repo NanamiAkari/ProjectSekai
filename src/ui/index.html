@@ -517,6 +517,72 @@
   .toast-item.warn .toast-icon { color: var(--warn); }
   .toast-item.error .toast-icon { color: var(--danger); }
   .toast-item.info .toast-icon { color: var(--cyan); }
+
+  /* Chart Import / Official Downloader Pane */
+  .chart-import-grid {
+    display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 10px;
+    flex: 1; min-height: 0; overflow-y: auto;
+  }
+  .chart-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .chart-stat-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; border-radius: 9px;
+    background: var(--input); border: 1px solid rgba(255,255,255,0.06);
+    font-size: 11.5px; margin-bottom: 8px;
+  }
+  .chart-stat-num { font-family: "SF Mono", Menlo, monospace; font-weight: 700; color: var(--cyan); }
+  .chart-diff-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; flex: 1; min-height: 0; }
+  .chart-diff-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 9px;
+    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
+  }
+  .chart-diff-row.active-diff { border-color: rgba(57,197,187,0.45); background: rgba(57,197,187,0.08); }
+  .chart-diff-info { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .chart-cache-tag {
+    font-size: 10.5px; font-family: "SF Mono", Menlo, monospace; white-space: nowrap;
+  }
+  .chart-cache-tag.ok { color: var(--good); }
+  .chart-cache-tag.miss { color: var(--muted); }
+  .chart-diff-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .mini-btn {
+    border: 1px solid var(--card-border); background: rgba(255,255,255,0.06);
+    color: var(--text); border-radius: 7px; padding: 4px 8px;
+    font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+  .mini-btn:hover { background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.22); }
+  .mini-btn:disabled { opacity: 0.6; cursor: wait; }
+  .mini-btn.dl { background: rgba(57,197,187,0.18); border-color: rgba(57,197,187,0.45); color: #99f6e4; }
+  .mini-btn.dl:hover { background: rgba(57,197,187,0.3); color: #fff; }
+  .batch-progress-bar {
+    width: 100%; height: 8px; border-radius: 99px; background: var(--input);
+    overflow: hidden; border: 1px solid rgba(255,255,255,0.06); margin: 8px 0 6px 0;
+  }
+  .batch-progress-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #39c5bb, #818cf8, #f472b6);
+    transition: width 0.25s ease;
+  }
+  .batch-meta {
+    font-size: 11px; color: var(--muted); font-family: "SF Mono", Menlo, monospace;
+    line-height: 1.5; word-break: break-all;
+  }
+  .sus-dropzone {
+    border: 1.5px dashed rgba(57, 197, 187, 0.42);
+    background: rgba(13, 15, 24, 0.72);
+    border-radius: 10px; padding: 14px 12px; text-align: center;
+    cursor: pointer; transition: all 0.16s ease;
+    font-size: 11.5px; color: var(--muted); line-height: 1.55;
+  }
+  .sus-dropzone:hover, .sus-dropzone.dragover {
+    border-color: var(--cyan); background: rgba(57, 197, 187, 0.10); color: var(--text);
+  }
+  .sus-dropzone strong { color: #99f6e4; }
+  .check-label {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; color: var(--muted); cursor: pointer;
+  }
 </style>
 </head>
 <body>
@@ -568,6 +634,7 @@
     </div>
     <div class="btn-row">
       <button id="startBtn" class="btn btn-primary">▶ 待命 / 开始演奏</button>
+      <button id="downloadChartBtn" class="btn btn-green" title="从官方镜像下载当前曲目所选难度的 .sus 谱面文件到本地谱面库">⬇ 下载谱面</button>
       <button id="verifyBtn" class="btn btn-sec">✓ 120Hz 校验</button>
       <button id="stopBtn" class="btn btn-danger">■ 停止 (F9)</button>
     </div>
@@ -596,6 +663,7 @@
   <div class="tabs">
     <button class="tab-btn active" data-tab="main">曲库与实时日志</button>
     <button class="tab-btn" data-tab="sim">🎹 谱面模拟</button>
+    <button class="tab-btn" data-tab="charts">📥 导入谱面</button>
     <button class="tab-btn" data-tab="settings">键位校准与参数设置</button>
     <button class="tab-btn" data-tab="ipa">📦 IPA 下载站</button>
   </div>
@@ -702,7 +770,67 @@
       </div>
     </div>
 
-    <!-- Tab 3: Settings & Keymap -->
+    <!-- Tab 3: Official Chart Download & Local SUS Import -->
+    <div id="tab-charts" class="tab-pane">
+      <div class="chart-import-grid">
+        <div class="card chart-col">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div class="section-title" style="margin:0;">当前曲目官方谱面（.sus）</div>
+            <button id="revealChartsDirBtn" class="mini-btn" title="在访达中打开 data/charts 谱面目录">📂 访达打开目录</button>
+          </div>
+          <div class="chart-stat-row">
+            <span id="chartSongTitle" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">未选择曲目</span>
+            <button id="downloadAllDiffsBtn" class="mini-btn dl" title="一次性下载当前曲目的所有难度官方谱面">⬇ 下载本曲全难度</button>
+          </div>
+          <div id="chartDiffList" class="chart-diff-list">
+            <div class="song-empty">请先选择一首曲目</div>
+          </div>
+        </div>
+
+        <div class="chart-col">
+          <div class="card">
+            <div class="section-title">批量下载官方谱面到本地缓存</div>
+            <div class="chart-stat-row">
+              <span>本地已缓存谱面</span>
+              <span id="chartCacheSummary" class="chart-stat-num">--</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
+              <select id="batchChartScope" style="flex:1;padding:6px 8px;font-size:12px;">
+                <option value="master_append">MASTER + APPEND（推荐）</option>
+                <option value="high">EXPERT + MASTER + APPEND</option>
+                <option value="master">仅 MASTER</option>
+                <option value="append">仅 APPEND</option>
+                <option value="all">全库全部难度</option>
+                <option value="filtered">当前曲库搜索/筛选结果</option>
+              </select>
+              <label class="check-label" title="勾选后将重新覆盖已存在的本地谱面">
+                <input id="batchForceCheck" type="checkbox" />
+                <span>强制重下</span>
+              </label>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="batchDlStartBtn" class="btn btn-green" style="flex:1;padding:7px 10px;font-size:12px;">⬇ 批量下载官方谱面</button>
+              <button id="batchDlStopBtn" class="btn btn-danger" style="padding:7px 10px;font-size:12px;" disabled>■ 停止</button>
+            </div>
+            <div class="batch-progress-bar">
+              <div id="batchProgressFill" class="batch-progress-fill"></div>
+            </div>
+            <div id="batchProgressText" class="batch-meta">等待启动（默认自动跳过本地已有缓存，仅补全缺失谱面）</div>
+          </div>
+
+          <div class="card">
+            <div class="section-title">导入本地自定义 / 手动下载的 .sus 文件</div>
+            <input id="localSusInput" type="file" accept=".sus,.txt" style="display:none;" />
+            <div id="susDropzone" class="sus-dropzone" title="点击选择或拖入 .sus 文件">
+              <div><strong>点击选择或拖入 .sus 文件</strong></div>
+              <div id="susImportTarget" style="margin-top:4px;">将导入并覆盖当前选中曲目与难度的本地谱面</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Settings & Keymap -->
     <div id="tab-settings" class="tab-pane">
       <div class="settings-grid">
         <div class="card">
@@ -1006,6 +1134,7 @@ function renderDiffs() {
       renderDiffs();
       apiPost("/api/config", { last_music_id: m.id, last_difficulty: d.name });
       if (chartSim) chartSim.onSongSelectionChanged(m.id, d.name);
+      if (isChartsTabActive()) refreshChartImportPanel();
     };
     bar.appendChild(btn);
   }
@@ -1290,6 +1419,7 @@ async function pollState() {
         : '<span style="color:var(--muted);">未运行</span>';
     }
     appendLogs(s.logs);
+    if (s.chart_download) updateBatchDownloadUI(s.chart_download);
     if (chartSim) chartSim.onAppState(s);
   } catch (e) {}
 }
@@ -1304,6 +1434,7 @@ function switchAppTab(tabName) {
     p.classList.toggle("active", p.id === "tab-" + tabName);
   });
   if (tabName === "settings") drawLanePreview();
+  if (tabName === "charts") refreshChartImportPanel();
   if (chartSim) {
     chartSim.setVisible(tabName === "sim");
     if (tabName === "sim" && state.selectedMusic && !chartSim.liveActive) {
@@ -1387,6 +1518,7 @@ document.getElementById("songList").addEventListener("click", (e) => {
   renderDiffs();
   apiPost("/api/config", { last_music_id: m.id, last_difficulty: state.selectedDiff });
   if (chartSim) chartSim.onSongSelectionChanged(m.id, state.selectedDiff);
+  if (isChartsTabActive()) refreshChartImportPanel();
 });
 
 document.getElementById("refreshBtn").onclick = async () => {
@@ -1583,6 +1715,309 @@ document.getElementById("installBridgeBtn").onclick = async () => {
     showToast(`覆盖触控桥异常: ${err}`, "error", 4500);
   }
 };
+
+function isChartsTabActive() {
+  const pane = document.getElementById("tab-charts");
+  return !!(pane && pane.classList.contains("active"));
+}
+
+let _lastBatchRunning = false;
+function updateBatchDownloadUI(dl) {
+  if (!dl) return;
+  const startBtn = document.getElementById("batchDlStartBtn");
+  const stopBtn = document.getElementById("batchDlStopBtn");
+  const fill = document.getElementById("batchProgressFill");
+  const textEl = document.getElementById("batchProgressText");
+
+  const running = !!dl.running;
+  if (startBtn) startBtn.disabled = running;
+  if (stopBtn) stopBtn.disabled = !running;
+
+  const total = dl.total || 0;
+  const done = dl.done || 0;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  if (fill) fill.style.width = `${pct}%`;
+
+  if (textEl) {
+    if (running) {
+      textEl.textContent = `${done}/${total} (${pct}%) · 新下载 ${dl.downloaded || 0} · 跳过 ${dl.skipped || 0} · 失败 ${dl.failed || 0}${dl.current ? " · " + dl.current : ""}`;
+    } else if (dl.last_message) {
+      textEl.textContent = dl.last_message;
+    }
+  }
+
+  if (_lastBatchRunning && !running) {
+    if (dl.last_message) {
+      showToast(dl.last_message, (dl.failed || 0) > 0 ? "warn" : "ok", 4200);
+    }
+    if (isChartsTabActive()) refreshChartImportPanel();
+  }
+  _lastBatchRunning = running;
+}
+
+async function refreshChartImportPanel() {
+  const mid = state.selectedMusic ? state.selectedMusic.id : null;
+  const url = mid ? `/api/charts/status?music_id=${encodeURIComponent(mid)}` : "/api/charts/status";
+  try {
+    const data = await apiGet(url);
+    if (!data || !data.ok) return;
+
+    const summaryEl = document.getElementById("chartCacheSummary");
+    if (summaryEl) {
+      const tot = data.total_catalog_charts ? ` / ${data.total_catalog_charts}` : "";
+      summaryEl.textContent = `${data.cached_count}${tot} 张 (${data.total_size_mb} MB)`;
+    }
+
+    const titleEl = document.getElementById("chartSongTitle");
+    if (titleEl && state.selectedMusic) {
+      titleEl.textContent = `[${state.selectedMusic.id}] ${state.selectedMusic.title}`;
+    } else if (titleEl && data.title) {
+      titleEl.textContent = `[${data.music_id}] ${data.title}`;
+    }
+
+    const targetEl = document.getElementById("susImportTarget");
+    if (targetEl && state.selectedMusic) {
+      targetEl.textContent = `导入目标：[${state.selectedMusic.id}] ${state.selectedMusic.title} (${state.selectedDiff.toUpperCase()})`;
+    }
+
+    const listEl = document.getElementById("chartDiffList");
+    if (listEl) {
+      const diffs = data.difficulties || [];
+      if (!diffs.length) {
+        listEl.innerHTML = '<div class="song-empty">请先在曲库中选择一首曲目</div>';
+      } else {
+        listEl.innerHTML = diffs.map((d) => {
+          const isActive = d.name === state.selectedDiff;
+          const kb = d.cached ? `${(d.size_bytes / 1024).toFixed(1)} KB` : "未下载";
+          return `
+            <div class="chart-diff-row${isActive ? " active-diff" : ""}" data-chart-diff="${escapeHtml(d.name)}">
+              <div class="chart-diff-info">
+                <span class="lv-badge ${escapeHtml(d.name)}">${escapeHtml(d.name.toUpperCase())} ${d.level}</span>
+                <span class="chart-cache-tag ${d.cached ? "ok" : "miss"}">${d.cached ? `✓ 已缓存 · ${kb}` : "○ 未下载"}</span>
+              </div>
+              <div class="chart-diff-actions">
+                <button class="mini-btn dl" data-act="dl" data-diff="${escapeHtml(d.name)}" title="${d.cached ? "从官方镜像重新下载覆盖" : "从官方镜像下载到本地缓存"}">${d.cached ? "↻ 重下" : "⬇ 下载"}</button>
+                <button class="mini-btn" data-act="export" data-diff="${escapeHtml(d.name)}" title="下载并另存一份 .sus 文件到 ~/Downloads">💾 另存</button>
+                ${d.cached ? `<button class="mini-btn" data-act="reveal" data-diff="${escapeHtml(d.name)}" title="在访达中定位该 .sus 文件">📂</button>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+
+    if (data.download) updateBatchDownloadUI(data.download);
+  } catch (e) {}
+}
+
+// Hero 1-click official chart download button
+document.getElementById("downloadChartBtn").onclick = async () => {
+  if (!state.selectedMusic) {
+    showToast("请先在曲库中选择一首曲目", "warn", 2200);
+    return;
+  }
+  const btn = document.getElementById("downloadChartBtn");
+  const mid = state.selectedMusic.id;
+  const diff = state.selectedDiff;
+  setButtonsLoading([btn], "⬇ 下载中...");
+  try {
+    const res = await apiPost("/api/charts/download", {
+      music_id: mid,
+      difficulty: diff,
+      force: true,
+    });
+    pollState();
+    if (res && res.ok && res.results && res.results.length && res.results[0].ok) {
+      const r0 = res.results[0];
+      finishButtons([btn], "✓ 已下载谱面", "ok", 2200);
+      showToast(
+        `官方谱面已下载：${r0.filename} (${(r0.size_bytes / 1024).toFixed(1)} KB · Tap ${r0.taps} / Slide ${r0.slides})`,
+        "ok",
+        3500
+      );
+      if (chartSim && !chartSim.liveActive) chartSim.loadChart(mid, diff, true);
+      if (isChartsTabActive()) refreshChartImportPanel();
+    } else {
+      finishButtons([btn], "✕ 下载失败", "err", 2400);
+      showToast(`下载官方谱面失败: ${(res && res.error) || "请检查网络/镜像"}`, "error", 4500);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 下载异常", "err", 2400);
+    showToast(`下载官方谱面异常: ${err}`, "error", 4200);
+  }
+};
+
+// Per-difficulty actions inside Tab 3
+const chartDiffListEl = document.getElementById("chartDiffList");
+if (chartDiffListEl) {
+  chartDiffListEl.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-act]");
+    if (!btn || !state.selectedMusic) return;
+    const act = btn.dataset.act;
+    const diff = btn.dataset.diff;
+    const mid = state.selectedMusic.id;
+
+    if (act === "reveal") {
+      await apiPost("/api/charts/reveal", { music_id: mid, difficulty: diff });
+      showToast(`已在访达中定位 ${String(mid).padStart(4, "0")}_${diff}.sus`, "info", 2000);
+      return;
+    }
+
+    const isExport = act === "export";
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = isExport ? "导出中..." : "下载中...";
+    try {
+      const res = await apiPost("/api/charts/download", {
+        music_id: mid,
+        difficulty: diff,
+        force: !isExport,
+        export_to_downloads: isExport,
+      });
+      pollState();
+      if (res && res.ok && res.results && res.results[0] && res.results[0].ok) {
+        const r0 = res.results[0];
+        if (isExport && r0.exported_path) {
+          showToast(`已导出官方谱面到下载目录：${r0.exported_path.split("/").pop()}`, "ok", 3800);
+        } else {
+          showToast(`已下载官方谱面：${r0.filename} (${(r0.size_bytes / 1024).toFixed(1)} KB)`, "ok", 3000);
+        }
+        if (chartSim && !chartSim.liveActive && diff === state.selectedDiff) {
+          chartSim.loadChart(mid, diff, true);
+        }
+        await refreshChartImportPanel();
+      } else {
+        showToast(`操作失败: ${(res && res.error) || "下载出错"}`, "error", 4200);
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    } catch (err) {
+      showToast(`请求异常: ${err}`, "error", 4000);
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
+}
+
+document.getElementById("downloadAllDiffsBtn").onclick = async () => {
+  if (!state.selectedMusic) {
+    showToast("请先选择一首曲目", "warn", 2000);
+    return;
+  }
+  const btn = document.getElementById("downloadAllDiffsBtn");
+  setButtonsLoading([btn], "⬇ 拉取全难度...");
+  try {
+    const res = await apiPost("/api/charts/download", {
+      music_id: state.selectedMusic.id,
+      all_diffs: true,
+      force: false,
+    });
+    pollState();
+    await refreshChartImportPanel();
+    if (res && res.ok) {
+      finishButtons([btn], `✓ 新下 ${res.downloaded} / 已有 ${res.skipped}`, "ok", 2400);
+      showToast(
+        `[${state.selectedMusic.title}] 全难度完成：新下载 ${res.downloaded} · 已有 ${res.skipped}${res.failed ? ` · 失败 ${res.failed}` : ""}`,
+        res.failed ? "warn" : "ok",
+        3800
+      );
+    } else {
+      finishButtons([btn], "✕ 下载失败", "err", 2400);
+      showToast(`全难度下载失败: ${(res && res.error) || "请查看日志"}`, "error", 4200);
+    }
+  } catch (err) {
+    finishButtons([btn], "✕ 异常", "err", 2400);
+    showToast(`全难度下载异常: ${err}`, "error", 4000);
+  }
+};
+
+document.getElementById("revealChartsDirBtn").onclick = async () => {
+  const res = await apiPost("/api/charts/reveal", {});
+  if (res && res.ok) showToast("已在访达中打开谱面目录 data/charts", "info", 2000);
+};
+
+document.getElementById("batchDlStartBtn").onclick = async () => {
+  const scope = document.getElementById("batchChartScope").value || "master_append";
+  const force = !!document.getElementById("batchForceCheck").checked;
+  const payload = { scope, force };
+  if (scope === "filtered") {
+    payload.music_ids = (state.songs || []).map((m) => m.id);
+    if (state.filterDiff && state.filterDiff !== "all") {
+      payload.difficulties = [state.filterDiff];
+    }
+  }
+  const res = await apiPost("/api/charts/batch_start", payload);
+  pollState();
+  if (res && res.ok) {
+    showToast(`已启动后台批量下载（共 ${res.total} 张，自动跳过已缓存）`, "info", 3200);
+  } else {
+    showToast((res && res.error) || "无法启动批量下载", "error", 3800);
+  }
+};
+
+document.getElementById("batchDlStopBtn").onclick = async () => {
+  await apiPost("/api/charts/batch_stop");
+  pollState();
+  showToast("已请求停止批量下载", "warn", 2200);
+};
+
+async function handleLocalSusFile(file) {
+  if (!file) return;
+  if (!state.selectedMusic) {
+    showToast("请先在曲库中选择目标曲目再导入 .sus 文件", "warn", 2600);
+    return;
+  }
+  const mid = state.selectedMusic.id;
+  const diff = state.selectedDiff;
+  try {
+    const text = await file.text();
+    const res = await apiPost("/api/charts/import", {
+      music_id: mid,
+      difficulty: diff,
+      sus_text: text,
+      filename: file.name || "",
+    });
+    pollState();
+    if (res && res.ok) {
+      const s = res.summary || {};
+      showToast(
+        `已导入 ${file.name} -> [${mid}] ${state.selectedMusic.title} (${diff.toUpperCase()}) · Tap ${s.taps || 0} / Slide ${s.slides || 0}`,
+        "ok",
+        4000
+      );
+      if (chartSim && !chartSim.liveActive) chartSim.loadChart(mid, diff, true);
+      await refreshChartImportPanel();
+    } else {
+      showToast(`导入失败: ${(res && res.error) || "无效的 SUS 文件"}`, "error", 4500);
+    }
+  } catch (err) {
+    showToast(`读取本地文件失败: ${err}`, "error", 4000);
+  }
+}
+
+const susDropzone = document.getElementById("susDropzone");
+const localSusInput = document.getElementById("localSusInput");
+if (susDropzone && localSusInput) {
+  susDropzone.onclick = () => localSusInput.click();
+  localSusInput.onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    localSusInput.value = "";
+    await handleLocalSusFile(file);
+  };
+  susDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    susDropzone.classList.add("dragover");
+  });
+  susDropzone.addEventListener("dragleave", () => {
+    susDropzone.classList.remove("dragover");
+  });
+  susDropzone.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    susDropzone.classList.remove("dragover");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    await handleLocalSusFile(file);
+  });
+}
 
 document.getElementById("verifyBtn").onclick = async () => {
   if (!state.selectedMusic) {

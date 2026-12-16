@@ -30,10 +30,20 @@
 
 ## 快速上手
 
-### 1. 启动桌面应用
-直接双击项目目录下的 **`PJSK Auto.app`**（支持窗口置顶 📌、曲库模糊搜索、难度胶囊、谱面密度条、实时日志与一键操作）。
+### 0. 下载 Release 压缩包（推荐普通用户）
+前往本仓库右侧 **[Releases](https://github.com/NanamiAkari/ProjectSekai/releases)** 下载最新版本的 `PJSK-Auto-v*.zip`（Apple Silicon `macOS arm64`）：
 
-> 命令行启动：`python3 run.py`（经典面板/CLI）或 `python3 auto_ap.py`（自动连续 AP CLI）。  
+1. 解压压缩包到任意固定目录（**请勿将 `PJSK Auto.app` 单独拖出文件夹**，需与同目录 `src/`、`playtools_bridge/` 放在一起）。
+2. 首次运行请先**双击 `首次安装.command`**（或在解压目录终端运行 `bash setup.sh`）：脚本会自动解除 macOS 下载隔离属性、创建独立 `.venv` 并安装 `pillow / numpy / requests`，完成后自动打开 `PJSK Auto.app`。
+   > 若双击 `.command` 提示“无法打开未验证开发者”，请右键该文件 → 点击 **打开**，或在终端直接执行 `xattr -dr com.apple.quarantine . && bash setup.sh`。
+3. 在「系统设置 → 隐私与安全性」中为 **`PJSK Auto`**（或终端）授予 **辅助功能** 与 **录屏与系统录音** 权限（后者用于视觉首音同步与自动连续 AP 的 OCR 识别）。
+
+> 开发者也可以直接 `git clone` 本仓库后执行 `bash setup.sh`。
+
+### 1. 启动桌面应用
+完成首次安装后，日常直接双击目录内的 **`PJSK Auto.app`** 即可启动（支持窗口置顶 📌、曲库模糊搜索、难度胶囊、谱面密度条、3D/2D 谱面模拟器、实时日志与一键操作）。
+
+> 命令行启动：`.venv/bin/python3 run.py`（经典面板/CLI）或 `.venv/bin/python3 auto_ap.py`（自动连续 AP CLI）。  
 > 重新打包原生外壳：`python3 macos_app/build_app.py`。
 
 ### 2. 安装 10 指原生触控桥（推荐必做）

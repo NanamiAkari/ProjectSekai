@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 import unittest
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from src.chart_sim import ScaledTimeMapper, build_chart_sim_payload
 from src.config import AppConfig, CHARTS_DIR
@@ -119,6 +120,38 @@ class ChartSimTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_chart_cache_status_and_local_import(self) -> None:
+        ctrl = EngineController()
+        with tempfile.TemporaryDirectory() as td:
+            ctrl.catalog.charts_dir = Path(td)
+            # Empty cache initially
+            st0 = ctrl.get_chart_cache_status(music_id=1)
+            self.assertTrue(st0["ok"])
+            self.assertEqual(st0["cached_count"], 0)
+
+            # Reject invalid SUS
+            bad = ctrl.import_local_sus(1, "master", "not a sus chart at all", filename="bad.sus")
+            self.assertFalse(bad["ok"])
+
+            # Import valid minimal SUS
+            valid_sus = (
+                '#TITLE "Synthetic"\n'
+                '#REQUEST "ticks_per_beat 480"\n'
+                "#BPM01: 120\n"
+                "#00008: 01\n"
+                "#00112: 12000000\n"
+                "#00114: 00001200\n"
+            )
+            res = ctrl.import_local_sus(1, "master", valid_sus, filename="custom.sus")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["filename"], "0001_master.sus")
+            self.assertEqual(res["summary"]["taps"], 2)
+
+            # Cache count increments and file exists
+            st1 = ctrl.get_chart_cache_status(music_id=1)
+            self.assertEqual(st1["cached_count"], 1)
+            self.assertTrue((Path(td) / "0001_master.sus").exists())
 
 
 if __name__ == "__main__":

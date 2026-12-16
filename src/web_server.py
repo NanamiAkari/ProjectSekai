@@ -5,6 +5,8 @@ import argparse
 import ctypes
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -33,7 +35,7 @@ from .contact_plan import ContactPlan, SimulationReport, build_contact_plan, sim
 from .input_driver import PlaybackRunner, focus_pjsekai_window, get_driver
 from .native_touch import NativeTouchBridge, build_native_touch_plan
 from .playmap_gen import export_playmap, install_to_playcover
-from .sus_parser import ParsedChart, parse_sus_file
+from .sus_parser import ParsedChart, parse_sus, parse_sus_file
 from .sync_detector import compute_adjusted_watch_y, find_pjsekai_window, wait_for_visual_first_note
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -93,6 +95,19 @@ class EngineController:
         self.worker: Optional[threading.Thread] = None
         self.playback_clock: Optional[Dict[str, Any]] = None
         self._chart_cache: Dict[tuple[int, str, bool], Dict[str, Any]] = {}
+        self._dl_stop = threading.Event()
+        self._dl_thread: Optional[threading.Thread] = None
+        self.chart_download: Dict[str, Any] = {
+            "running": False,
+            "scope": "",
+            "total": 0,
+            "done": 0,
+            "downloaded": 0,
+            "skipped": 0,
+            "failed": 0,
+            "current": "",
+            "last_message": "",
+        }
 
         self.add_log("PJSK AUTO 本地引擎已启动", "info")
         threading.Thread(target=self._init_catalog, daemon=True).start()
@@ -318,6 +333,395 @@ class EngineController:
             self._chart_cache[cache_key] = payload
         return payload
 
+    def _invalidate_chart_sim_cache(self, music_id: int, difficulty: str) -> None:
+        diff = difficulty.lower().strip()
+        with self.lock:
+            self._chart_cache = {
+                k: v for k, v in self._chart_cache.items() if not (k[0] == music_id and k[1] == diff)
+            }
+
+    def get_chart_cache_status(self, music_id: Optional[int] = None) -> Dict[str, Any]:
+        """Return overall local SUS cache stats and per-difficulty status for a song."""
+        charts_dir = self.catalog.charts_dir
+        charts_dir.mkdir(parents=True, exist_ok=True)
+        cached_count = 0
+        total_bytes = 0
+        for p in charts_dir.glob("*.sus"):
+            try:
+                sz = p.stat().st_size
+                if sz > 100:
+                    cached_count += 1
+                    total_bytes += sz
+            except OSError:
+                pass
+
+        with self.lock:
+            target_mid = int(music_id) if music_id is not None else self.active_music_id
+            m = self.catalog.musics.get(target_mid)
+            total_catalog_charts = sum(len(item.difficulties) for item in self.catalog.musics.values())
+            dl_state = dict(self.chart_download)
+
+        song_diffs: List[Dict[str, Any]] = []
+        if m is not None:
+            for d in m.sorted_difficulties():
+                p = self.catalog.get_chart_path(m.id, d.difficulty)
+                exists = False
+                sz = 0
+                mtime = 0.0
+                if p.exists():
+                    try:
+                        st = p.stat()
+                        sz = st.st_size
+                        exists = sz > 100
+                        mtime = st.st_mtime
+                    except OSError:
+                        pass
+                song_diffs.append(
+                    {
+                        "name": d.difficulty,
+                        "level": d.play_level,
+                        "notes": d.total_note_count,
+                        "cached": exists,
+                        "size_bytes": sz,
+                        "filename": p.name,
+                        "mtime": mtime,
+                    }
+                )
+
+        return {
+            "ok": True,
+            "charts_dir": str(charts_dir),
+            "cached_count": cached_count,
+            "total_catalog_charts": total_catalog_charts,
+            "total_size_mb": round(total_bytes / (1024.0 * 1024.0), 2),
+            "music_id": target_mid,
+            "title": m.title if m else f"Music {target_mid}",
+            "difficulties": song_diffs,
+            "download": dl_state,
+        }
+
+    def download_chart(
+        self,
+        music_id: int,
+        difficulty: str = "",
+        force: bool = False,
+        all_diffs: bool = False,
+        export_to_downloads: bool = False,
+    ) -> Dict[str, Any]:
+        """Download official SUS chart file(s) from JP mirrors into data/charts/ (and optionally ~/Downloads)."""
+        with self.lock:
+            m = self.catalog.musics.get(music_id)
+        title = m.title if m else f"Music {music_id}"
+
+        target_diffs: List[str] = []
+        if all_diffs and m is not None:
+            target_diffs = [d.difficulty for d in m.sorted_difficulties()]
+        else:
+            d = (difficulty or self.active_difficulty or "master").lower().strip()
+            target_diffs = [d]
+
+        results: List[Dict[str, Any]] = []
+        downloaded = 0
+        skipped = 0
+        failed = 0
+        exported_paths: List[str] = []
+
+        for diff in target_diffs:
+            local_path = self.catalog.get_chart_path(music_id, diff)
+            was_cached = local_path.exists() and local_path.stat().st_size > 100
+            try:
+                sus_path = self.catalog.fetch_sus(music_id, diff, force_refresh=force)
+                chart = parse_sus_file(sus_path)
+                sz = sus_path.stat().st_size
+                if force or not was_cached:
+                    downloaded += 1
+                    self._invalidate_chart_sim_cache(music_id, diff)
+                else:
+                    skipped += 1
+
+                exported_file: Optional[str] = None
+                if export_to_downloads:
+                    dl_dir = Path.home() / "Downloads"
+                    dl_dir.mkdir(parents=True, exist_ok=True)
+                    safe_title = re.sub(r'[\\/:*?"<>|]+', "_", title).strip()[:60] or f"music_{music_id:04d}"
+                    dest = dl_dir / f"{music_id:04d}_{safe_title}_{diff}.sus"
+                    shutil.copy2(sus_path, dest)
+                    exported_file = str(dest)
+                    exported_paths.append(exported_file)
+
+                results.append(
+                    {
+                        "difficulty": diff,
+                        "ok": True,
+                        "cached_before": was_cached,
+                        "reloaded": force or not was_cached,
+                        "path": str(sus_path),
+                        "filename": sus_path.name,
+                        "size_bytes": sz,
+                        "taps": len(chart.taps),
+                        "slides": len(chart.slides),
+                        "exported_path": exported_file,
+                    }
+                )
+            except Exception as exc:
+                failed += 1
+                results.append(
+                    {
+                        "difficulty": diff,
+                        "ok": False,
+                        "error": str(exc),
+                    }
+                )
+
+        if failed == 0:
+            if len(target_diffs) == 1:
+                r0 = results[0]
+                verb = "已下载官方谱面" if r0.get("reloaded") else "官方谱面已在本地缓存"
+                extra = f"，并已导出至 ~/Downloads/{Path(r0['exported_path']).name}" if r0.get("exported_path") else ""
+                self.add_log(
+                    f"{verb}: [{music_id:03d}] {title} ({target_diffs[0].upper()}) · "
+                    f"{r0['size_bytes'] / 1024:.1f} KB · Tap {r0['taps']} / Slide {r0['slides']}{extra}",
+                    "ok",
+                )
+            else:
+                self.add_log(
+                    f"曲目全难度官方谱面拉取完成 [{music_id:03d}] {title}: "
+                    f"新下载 {downloaded} / 已缓存 {skipped}",
+                    "ok",
+                )
+        else:
+            err_msg = "; ".join(f"{r['difficulty']}: {r.get('error', '')}" for r in results if not r["ok"])
+            self.add_log(f"下载官方谱面失败 [{music_id:03d}] {title}: {err_msg}", "error")
+
+        return {
+            "ok": failed < len(target_diffs),
+            "music_id": music_id,
+            "title": title,
+            "downloaded": downloaded,
+            "skipped": skipped,
+            "failed": failed,
+            "results": results,
+            "exported_paths": exported_paths,
+            "error": (results[0].get("error") if failed == len(target_diffs) and results else None),
+        }
+
+    def import_local_sus(
+        self,
+        music_id: int,
+        difficulty: str,
+        sus_text: str,
+        filename: str = "",
+    ) -> Dict[str, Any]:
+        """Validate and import a user-supplied .sus file into data/charts/{id:04d}_{diff}.sus."""
+        diff = (difficulty or self.active_difficulty or "master").lower().strip()
+        if diff not in DIFFICULTY_ORDER:
+            return {"ok": False, "error": f"不支持的难度名称: {diff}"}
+        if not sus_text or len(sus_text.strip()) < 20:
+            return {"ok": False, "error": "谱面文件内容为空或过短。"}
+        if len(sus_text.encode("utf-8", errors="ignore")) > 10 * 1024 * 1024:
+            return {"ok": False, "error": "谱面文件超过 10MB 上限。"}
+
+        try:
+            chart = parse_sus(sus_text)
+        except Exception as exc:
+            return {"ok": False, "error": f"SUS 谱面解析失败: {exc}"}
+
+        if len(chart.taps) == 0 and len(chart.slides) == 0:
+            return {"ok": False, "error": "未在文件中解析到任何音符，请确认是有效的 Project Sekai .sus 谱面文件。"}
+
+        dest = self.catalog.get_chart_path(music_id, diff)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(sus_text, encoding="utf-8")
+        self._invalidate_chart_sim_cache(music_id, diff)
+
+        with self.lock:
+            m = self.catalog.musics.get(music_id)
+        title = m.title if m else f"Music {music_id}"
+        src_hint = f" ({filename})" if filename else ""
+        self.add_log(
+            f"已导入本地谱面{src_hint} -> [{music_id:03d}] {title} ({diff.upper()}): "
+            f"Tap {len(chart.taps)} / Slide {len(chart.slides)} / 时长 {chart.last_note_time:.1f}s",
+            "ok",
+        )
+        return {
+            "ok": True,
+            "music_id": music_id,
+            "difficulty": diff,
+            "path": str(dest),
+            "filename": dest.name,
+            "size_bytes": dest.stat().st_size,
+            "summary": chart.summary(),
+        }
+
+    def start_batch_chart_download(
+        self,
+        scope: str = "master_append",
+        music_ids: Optional[List[int]] = None,
+        difficulties: Optional[List[str]] = None,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Start an asynchronous background job to download official SUS charts in bulk."""
+        with self.lock:
+            if self._dl_thread and self._dl_thread.is_alive():
+                return {"ok": False, "error": "已有批量下载任务正在进行中，请等待或先停止。"}
+            musics_snapshot = list(self.catalog.musics.values())
+
+        if not musics_snapshot:
+            return {"ok": False, "error": "曲库尚未加载完成，请稍后再试。"}
+
+        scope_clean = (scope or "master_append").lower().strip()
+        allowed_diffs: Optional[set[str]] = None
+        if scope_clean == "master":
+            allowed_diffs = {"master"}
+        elif scope_clean == "append":
+            allowed_diffs = {"append"}
+        elif scope_clean == "master_append":
+            allowed_diffs = {"master", "append"}
+        elif scope_clean == "high":
+            allowed_diffs = {"expert", "master", "append"}
+        elif scope_clean == "all":
+            allowed_diffs = None
+        elif scope_clean == "filtered":
+            if difficulties:
+                allowed_diffs = {d.lower().strip() for d in difficulties if d and d.lower() != "all"} or None
+
+        id_filter = set(int(x) for x in music_ids) if (scope_clean == "filtered" and music_ids) else None
+
+        tasks: List[tuple[int, str, str]] = []
+        for m in sorted(musics_snapshot, key=lambda x: x.id, reverse=True):
+            if id_filter is not None and m.id not in id_filter:
+                continue
+            for d in m.sorted_difficulties():
+                if allowed_diffs is not None and d.difficulty not in allowed_diffs:
+                    continue
+                tasks.append((m.id, m.title, d.difficulty))
+
+        if not tasks:
+            return {"ok": False, "error": "当前范围内没有可下载的谱面。"}
+
+        self._dl_stop.clear()
+        with self.lock:
+            self.chart_download = {
+                "running": True,
+                "scope": scope_clean,
+                "total": len(tasks),
+                "done": 0,
+                "downloaded": 0,
+                "skipped": 0,
+                "failed": 0,
+                "current": "准备下载队列...",
+                "last_message": "",
+            }
+
+        self.add_log(
+            f"开始批量拉取官方谱面（范围: {scope_clean}，共 {len(tasks)} 张，{'强制重下' if force else '自动跳过已缓存'}）...",
+            "info",
+        )
+
+        def _worker() -> None:
+            downloaded = 0
+            skipped = 0
+            failed = 0
+            done = 0
+            try:
+                for mid, title, diff in tasks:
+                    if self._dl_stop.is_set():
+                        break
+                    local_path = self.catalog.get_chart_path(mid, diff)
+                    if not force and local_path.exists() and local_path.stat().st_size > 100:
+                        skipped += 1
+                        done += 1
+                        if done % 25 == 0 or done == len(tasks):
+                            with self.lock:
+                                self.chart_download.update(
+                                    {
+                                        "done": done,
+                                        "downloaded": downloaded,
+                                        "skipped": skipped,
+                                        "failed": failed,
+                                        "current": f"跳过已缓存 [{mid:03d}] {title} ({diff.upper()})",
+                                    }
+                                )
+                        continue
+
+                    with self.lock:
+                        self.chart_download.update(
+                            {
+                                "done": done,
+                                "downloaded": downloaded,
+                                "skipped": skipped,
+                                "failed": failed,
+                                "current": f"下载中 [{mid:03d}] {title} ({diff.upper()})",
+                            }
+                        )
+                    try:
+                        self.catalog.fetch_sus(mid, diff, force_refresh=force)
+                        downloaded += 1
+                        if force:
+                            self._invalidate_chart_sim_cache(mid, diff)
+                    except Exception:
+                        failed += 1
+                    done += 1
+                    with self.lock:
+                        self.chart_download.update(
+                            {
+                                "done": done,
+                                "downloaded": downloaded,
+                                "skipped": skipped,
+                                "failed": failed,
+                            }
+                        )
+
+                cancelled = self._dl_stop.is_set()
+                summary_msg = (
+                    f"{'已中止批量下载' if cancelled else '官方谱面批量下载完成'}："
+                    f"新下载 {downloaded} · 跳过已缓存 {skipped} · 失败 {failed}（进度 {done}/{len(tasks)}）"
+                )
+                with self.lock:
+                    self.chart_download.update(
+                        {
+                            "running": False,
+                            "done": done,
+                            "downloaded": downloaded,
+                            "skipped": skipped,
+                            "failed": failed,
+                            "current": "",
+                            "last_message": summary_msg,
+                        }
+                    )
+                self.add_log(summary_msg, "warn" if (cancelled or failed > 0) else "ok")
+            except Exception as exc:
+                with self.lock:
+                    self.chart_download["running"] = False
+                    self.chart_download["last_message"] = f"批量下载异常: {exc}"
+                self.add_log(f"批量下载异常: {exc}", "error")
+
+        self._dl_thread = threading.Thread(target=_worker, daemon=True)
+        self._dl_thread.start()
+        return {"ok": True, "total": len(tasks), "scope": scope_clean}
+
+    def stop_batch_chart_download(self) -> Dict[str, Any]:
+        self._dl_stop.set()
+        self.add_log("已请求停止官方谱面批量下载。", "warn")
+        return {"ok": True}
+
+    def reveal_charts_dir(self, music_id: Optional[int] = None, difficulty: str = "") -> Dict[str, Any]:
+        """Reveal data/charts/ (or a specific cached .sus file) in macOS Finder."""
+        charts_dir = self.catalog.charts_dir
+        charts_dir.mkdir(parents=True, exist_ok=True)
+        target = charts_dir
+        args = ["open", str(charts_dir)]
+        if music_id is not None and difficulty:
+            cand = self.catalog.get_chart_path(int(music_id), difficulty)
+            if cand.exists():
+                target = cand
+                args = ["open", "-R", str(cand)]
+        try:
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"ok": True, "path": str(target)}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def get_state(self, since_log_id: int = 0) -> Dict[str, Any]:
         res = detect_playcover_resolution()
         win = find_pjsekai_window()
@@ -343,6 +747,7 @@ class EngineController:
                 "config": self.cfg.__dict__,
                 "progress": self.progress,
                 "sim_clock": self.get_playback_clock(),
+                "chart_download": dict(self.chart_download),
                 "last_verify": self.last_verify,
                 "env": {
                     "accessibility": get_driver().is_accessibility_trusted(),
@@ -961,6 +1366,30 @@ def make_handler(ctrl: EngineController):
                     self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
 
+            if path == "/api/charts/status":
+                mid_raw = qs.get("music_id", [""])[0]
+                mid = int(mid_raw) if mid_raw.isdigit() else None
+                self._send_json(ctrl.get_chart_cache_status(music_id=mid))
+                return
+
+            if path == "/api/charts/file":
+                try:
+                    mid = int(qs.get("music_id", [str(ctrl.active_music_id)])[0])
+                    diff = qs.get("difficulty", [ctrl.active_difficulty])[0].lower().strip() or "master"
+                    force = qs.get("force", ["0"])[0].lower() in ("1", "true", "yes")
+                    sus_path = ctrl.catalog.fetch_sus(mid, diff, force_refresh=force)
+                    raw = sus_path.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Disposition", f'attachment; filename="{sus_path.name}"')
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
             if path == "/api/songs":
                 q = qs.get("q", [""])[0]
                 unit = qs.get("unit", [""])[0]
@@ -1032,6 +1461,51 @@ def make_handler(ctrl: EngineController):
                 elif path == "/api/auto_story/start":
                     max_chapters = int(body.get("max_chapters", 0) or 0)
                     self._send_json(ctrl.start_auto_story(max_chapters=max_chapters))
+                elif path == "/api/charts/download":
+                    mid = int(body.get("music_id", ctrl.active_music_id))
+                    diff = str(body.get("difficulty", ctrl.active_difficulty))
+                    force = bool(body.get("force", False))
+                    all_diffs = bool(body.get("all_diffs", False))
+                    export_dl = bool(body.get("export_to_downloads", False))
+                    self._send_json(
+                        ctrl.download_chart(
+                            music_id=mid,
+                            difficulty=diff,
+                            force=force,
+                            all_diffs=all_diffs,
+                            export_to_downloads=export_dl,
+                        )
+                    )
+                elif path == "/api/charts/import":
+                    mid = int(body.get("music_id", ctrl.active_music_id))
+                    diff = str(body.get("difficulty", ctrl.active_difficulty))
+                    sus_text = str(body.get("sus_text", ""))
+                    fname = str(body.get("filename", ""))
+                    self._send_json(ctrl.import_local_sus(mid, diff, sus_text, filename=fname))
+                elif path == "/api/charts/batch_start":
+                    scope = str(body.get("scope", "master_append"))
+                    mids = body.get("music_ids")
+                    diffs = body.get("difficulties")
+                    force = bool(body.get("force", False))
+                    self._send_json(
+                        ctrl.start_batch_chart_download(
+                            scope=scope,
+                            music_ids=mids if isinstance(mids, list) else None,
+                            difficulties=diffs if isinstance(diffs, list) else None,
+                            force=force,
+                        )
+                    )
+                elif path == "/api/charts/batch_stop":
+                    self._send_json(ctrl.stop_batch_chart_download())
+                elif path == "/api/charts/reveal":
+                    mid_val = body.get("music_id")
+                    diff_val = str(body.get("difficulty", ""))
+                    self._send_json(
+                        ctrl.reveal_charts_dir(
+                            music_id=int(mid_val) if mid_val is not None else None,
+                            difficulty=diff_val,
+                        )
+                    )
                 elif path == "/api/stop":
                     self._send_json(ctrl.stop_playback())
                 else:

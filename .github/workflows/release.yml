@@ -1,0 +1,89 @@
+name: Build and Publish macOS Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Package macOS arm64 Release
+        run: |
+          chmod +x setup.sh 首次安装.command macos_app/package_release.sh playtools_bridge/install_bridge.sh
+          bash macos_app/package_release.sh "${{ steps.meta.outputs.tag }}" dist
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          ZIP_FILE="dist/PJSK-Auto-${TAG}-macOS-arm64.zip"
+          SUM_FILE="dist/SHA256SUMS.txt"
+
+          cat > dist/RELEASE_NOTES.md << 'EOF'
+          ## PJSK AUTO · macOS PlayCover 多指触控与自动 AP 调度台
+
+          面向《世界计划 彩色舞台 feat. 初音未来》日服（`com.sega.pjsekai`）在 **Apple Silicon macOS + PlayCover 3.x** 环境下的桌面级自动演奏、3D/2D 谱面模拟、自动连续 AP 与自动读剧情工具。
+
+          > ⚠️ **使用与合规提醒**：请仅在**单人模式（ひとりでライブ）或个人技术实验**中使用，**切勿用于排位赛（ランクマッチ）、多人协力或活动冲榜**。
+
+          ### 下载与快速安装（macOS arm64）
+          1. 下载下方附件 `PJSK-Auto-*-macOS-arm64.zip` 并解压到任意固定目录（**不要把 `PJSK Auto.app` 单独拖出文件夹**）。
+          2. 首次运行**双击 `首次安装.command`**（或在终端执行 `xattr -dr com.apple.quarantine . && bash setup.sh`），自动完成隔离属性清理与本地 `.venv` 依赖安装并打开应用。
+          3. 在「系统设置 → 隐私与安全性」中为 **`PJSK Auto`** 授予 **辅助功能** 与 **录屏与系统录音** 权限。
+          4. 打开应用后点击顶部 **「🔧 覆盖触控桥」**，随后**重启一次游戏本体**即可启用 10 指原生 `UITouch` 触控桥（日常请直接启动游戏本体，勿经 PlayCover 界面点击启动以免框架被静默还原）。
+
+          ### 核心亮点
+          - **10 指原生 `UITouch` 触控桥**：Mac Catalyst 动态库重导出封装 `PlayTools.framework`，通过 `127.0.0.1:27182` UDP 驱动 10 指独立触点池，稳定覆盖至 Lv.38 高难 APPEND 谱面。
+          - **高玩零抢判多指规划器**：支持扫键续按、防松手抢尾判、高频闪电条静按 / 多指铺手（`vib_pad`）、细弯交叉条双指包夹与 83Hz 椭圆擦键 / 定向斜扫。
+          - **3D/2D 谱面模拟器 + AI 10 指叠加**：支持离线预览、实时打歌跟随、流速/倍速/镜像切换以及官方 `.sus` 批量缓存与拖拽导入。
+          - **`#TIL` 变速视觉首音对齐 & Vision OCR 自动连续 AP**：流速无关精确消元监测线自适应，自动识别未 AP 曲目、拦截消耗水晶弹窗并在结算后自适应微调提前量。
+
+          ### 系统要求
+          - Apple Silicon Mac（M1 / M2 / M3 / M4），macOS 14+
+          - PlayCover 3.x + 《世界计划》日服（`com.sega.pjsekai`）
+          - Xcode Command Line Tools（用于编译本机 `PlayTools.framework` 触控桥与 Vision OCR 辅助程序）
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_FILE" "$SUM_FILE" --clobber
+            gh release edit "$TAG" --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "$TAG" "$ZIP_FILE" "$SUM_FILE" \
+              --title "PJSK AUTO ${TAG} (macOS Apple Silicon)" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi
