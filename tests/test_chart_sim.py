@@ -46,12 +46,16 @@ class ChartSimTests(unittest.TestCase):
                 music_id=mid,
                 difficulty=diff,
                 title=f"Song {mid}",
+                level=36 if mid == 745 else 30,
+                is_plus=(mid == 745),
                 cfg=cfg,
                 include_touches=(mid == 315),
             )
             self.assertTrue(payload["ok"])
             self.assertEqual(payload["music_id"], mid)
             self.assertEqual(payload["difficulty"], diff)
+            self.assertEqual(payload["is_plus"], (mid == 745))
+            self.assertEqual(payload["level_label"], "36+" if mid == 745 else "30")
             self.assertGreater(len(payload["taps"]) + len(payload["slides"]), 10)
             self.assertGreater(payload["max_combo"], 10)
             self.assertEqual(len(payload["density_bins"]), 120)

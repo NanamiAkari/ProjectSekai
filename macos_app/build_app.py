@@ -2,6 +2,7 @@
 """Build script that compiles PJSK Auto.app (native arm64 macOS app + custom .icns icon)."""
 from __future__ import annotations
 
+import os
 import plistlib
 import shutil
 import subprocess
@@ -133,12 +134,13 @@ def build() -> None:
     print(f"Compiled native arm64 binary: {bin_path}")
 
     # 3. Write Info.plist
+    app_version = os.environ.get("PJSK_APP_VERSION", "1.1.0").lstrip("v") or "1.1.0"
     info = {
         "CFBundleName": "PJSK Auto",
         "CFBundleDisplayName": "PJSK Auto",
         "CFBundleIdentifier": "com.projectsekai.auto",
-        "CFBundleVersion": "1.0.0",
-        "CFBundleShortVersionString": "1.0.0",
+        "CFBundleVersion": app_version,
+        "CFBundleShortVersionString": app_version,
         "CFBundlePackageType": "APPL",
         "CFBundleExecutable": "PJSKAuto",
         "CFBundleIconFile": "AppIcon",

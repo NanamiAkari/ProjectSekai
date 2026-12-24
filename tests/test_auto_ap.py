@@ -82,6 +82,35 @@ class TestAutoAPRecognition(unittest.TestCase):
         self.assertEqual(rec.difficulty, "master")
         self.assertGreater(rec.confidence, 0.85)
 
+    def test_recognize_song_with_plus_difficulty_ocr(self) -> None:
+        img = _dummy_song_select_img("master")
+        base_card = [
+            OCRBox("ずんだパーリナイ", 0.95, 0.642, 0.475, 0.15, 0.055),
+            OCRBox("なみぐる", 0.92, 0.641, 0.525, 0.06, 0.033),
+        ]
+
+        # 1. Combined "31+" and fullwidth "31＋" OCR tokens
+        for master_tok in ("31+", "31＋"):
+            boxes = base_card + _standard_diff_boxes((7, 13, 19, 27, 31))
+            boxes = [
+                OCRBox(master_tok, b.confidence, b.x, b.y, b.w, b.h) if b.text == "31" else b
+                for b in boxes
+            ]
+            rec = recognize_song_select(img, boxes, self.catalog)
+            self.assertIsNotNone(rec.music)
+            self.assertEqual(rec.music.id, 379)
+            self.assertEqual(rec.ocr_levels.get("master"), "31+")
+            self.assertGreater(rec.confidence, 0.90)
+
+        # 2. Split superscript "+" box right next to "31"
+        split_boxes = base_card + _standard_diff_boxes((7, 13, 19, 27, 31)) + [
+            OCRBox("+", 0.88, 0.926, 0.655, 0.014, 0.020),
+        ]
+        rec_split = recognize_song_select(img, split_boxes, self.catalog)
+        self.assertIsNotNone(rec_split.music)
+        self.assertEqual(rec_split.music.id, 379)
+        self.assertEqual(rec_split.ocr_levels.get("master"), "31+")
+
     def test_duplicate_title_disambiguated_by_difficulty(self) -> None:
         # 131 = 初音ミクの激唱 (easy..master), 388 = 初音ミクの激唱 (append only)
         img = _dummy_song_select_img("master")

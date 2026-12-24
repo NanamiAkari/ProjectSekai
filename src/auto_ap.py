@@ -13,9 +13,9 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from .catalog import MusicCatalog, MusicEntry
+from .catalog import MusicCatalog, MusicEntry, format_level_value, parse_level_value
 from .config import AppConfig, load_config, save_config
 from .contact_plan import ContactPlan, build_contact_plan
 from .input_driver import PlaybackRunner, focus_pjsekai_window, get_driver
@@ -53,7 +53,7 @@ from .sync_detector import (
 @dataclass
 class AutoAPConfig:
     difficulty: Optional[str] = None          # None = auto-detect highlighted difficulty circle
-    max_level: Optional[int] = None           # None or 0 = unlimited; 10..38 = stop when song level > max_level
+    max_level: Optional[Union[int, float, str]] = None  # None or 0 = unlimited; e.g. 30 or '30+' = stop when song level > max_level
     max_songs: int = 0                        # 0 = unlimited until list is empty
     max_retries_per_song: int = 3             # retries after first attempt fails AP
     retry_via_again: bool = True              # on non-AP result, click もう一度 instead of returning to Song Select
@@ -912,10 +912,11 @@ class AutoAPRunner:
         level_exceed_streak = 0
         recog_fail_streak = 0
 
-        max_level = int(self.loop_cfg.max_level or 0)
-        if max_level > 0:
+        max_level_val = parse_level_value(self.loop_cfg.max_level)
+        max_level_label = format_level_value(max_level_val)
+        if max_level_val > 0:
             self.log(
-                f"已启用难度上限筛选：仅打 Lv.{max_level} 及以下的歌曲（请确保选歌页已筛选「未AP」并按「楽曲Lv.順」升序排列）。",
+                f"已启用难度上限筛选：仅打 Lv.{max_level_label} 及以下的歌曲（请确保选歌页已筛选「未AP」并按「楽曲Lv.順」升序排列）。",
                 "info",
             )
 
@@ -1011,27 +1012,34 @@ class AutoAPRunner:
                     decide_pos = rec.decide_pos
                     already_at_confirm = False
 
-                    lv = music.difficulties[difficulty].play_level if difficulty in music.difficulties else 0
-                    if lv <= 0 and difficulty in rec.ocr_levels:
-                        lv = int(rec.ocr_levels[difficulty])
+                    if difficulty in music.difficulties:
+                        d_info = music.difficulties[difficulty]
+                        lv_val = d_info.sort_level
+                        lv_label = d_info.level_label
+                    elif difficulty in rec.ocr_levels:
+                        lv_val = parse_level_value(rec.ocr_levels[difficulty])
+                        lv_label = format_level_value(lv_val)
+                    else:
+                        lv_val = 0.0
+                        lv_label = "0"
                     self.log(
-                        f"识别当前选中曲目: [{music.id:03d}] {music.title} · {difficulty.upper()} Lv.{lv} "
+                        f"识别当前选中曲目: [{music.id:03d}] {music.title} · {difficulty.upper()} Lv.{lv_label} "
                         f"(置信度 {rec.confidence * 100:.0f}%, OCR={rec.ocr_title!r} / {rec.ocr_composer!r})",
                         "ok",
                     )
 
                     # Max level filter: when sorted ascending by song level, the first song is the
                     # lowest-level remaining un-AP song. If it exceeds max_level, we're done!
-                    if max_level > 0 and lv > max_level:
+                    if max_level_val > 0 and lv_val > max_level_val:
                         level_exceed_streak += 1
                         self.log(
-                            f"当前未 AP 最低难度曲目 Lv.{lv} 高于设定上限 Lv.{max_level} ({level_exceed_streak}/2)...",
+                            f"当前未 AP 最低难度曲目 Lv.{lv_label} 高于设定上限 Lv.{max_level_label} ({level_exceed_streak}/2)...",
                             "warn",
                         )
                         if level_exceed_streak >= 2:
                             summary.finished_reason = (
                                 f"当前未 AP 最低难度曲目 [{music.id:03d}] {music.title} "
-                                f"({difficulty.upper()} Lv.{lv}) 高于设定上限 Lv.{max_level}，连续自动 AP 已自动停止！"
+                                f"({difficulty.upper()} Lv.{lv_label}) 高于设定上限 Lv.{max_level_label}，连续自动 AP 已自动停止！"
                             )
                             self.log(f"🎉 {summary.finished_reason}", "ok")
                             break

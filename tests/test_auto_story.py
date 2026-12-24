@@ -811,6 +811,104 @@ class TestAutoAPMaxLevel(unittest.TestCase):
         self.assertIn(f"Lv.{high_lv}", summary.finished_reason)
         self.assertIn(f"Lv.{high_lv - 1}", summary.finished_reason)
 
+    def test_max_level_plus_boundary(self) -> None:
+        catalog = MusicCatalog()
+        catalog.load()
+        plus_30 = next(
+            m for m in catalog.musics.values()
+            if "master" in m.difficulties
+            and m.difficulties["master"].play_level == 30
+            and m.difficulties["master"].is_plus
+        )
+        plain_31 = next(
+            m for m in catalog.musics.values()
+            if "master" in m.difficulties
+            and m.difficulties["master"].play_level == 31
+            and not m.difficulties["master"].is_plus
+        )
+        dummy_rgb = np.zeros((100, 100, 3), dtype=np.uint8)
+
+        # 1. Limit = 30 -> Lv.30+ exceeds limit and stops
+        runner_30 = AutoAPRunner(
+            app_cfg=AppConfig(auto_focus_game=False, use_native_bridge=False),
+            loop_cfg=AutoAPConfig(difficulty="master", max_level=30),
+            catalog=catalog,
+        )
+        rec_30p = SongRecognitionResult(
+            on_song_select=True,
+            is_empty_list=False,
+            music=plus_30,
+            difficulty="master",
+            confidence=0.98,
+            decide_pos=(0.80, 0.82),
+        )
+        with patch.object(runner_30.driver, "is_accessibility_trusted", return_value=True), \
+             patch("src.auto_ap._ScreenSampler.has_permission", return_value=True), \
+             patch("src.auto_ap.find_pjsekai_window", return_value=object()), \
+             patch("src.auto_ap.VisionOCR") as mock_ocr_cls, \
+             patch.object(runner_30, "_capture_and_ocr", return_value=(object(), dummy_rgb, [])), \
+             patch("src.auto_ap.recognize_song_select", return_value=rec_30p), \
+             patch.object(runner_30, "_sleep", return_value=True):
+            mock_ocr_cls.return_value.close.return_value = None
+            summary_30 = runner_30.run()
+        self.assertEqual(summary_30.songs_played, 0)
+        self.assertIn("Lv.30+", summary_30.finished_reason)
+        self.assertIn("Lv.30", summary_30.finished_reason)
+
+        # 2. Limit = "30+" -> Lv.31 exceeds limit and stops with Lv.30+ label
+        runner_30p = AutoAPRunner(
+            app_cfg=AppConfig(auto_focus_game=False, use_native_bridge=False),
+            loop_cfg=AutoAPConfig(difficulty="master", max_level="30+"),
+            catalog=catalog,
+        )
+        rec_31 = SongRecognitionResult(
+            on_song_select=True,
+            is_empty_list=False,
+            music=plain_31,
+            difficulty="master",
+            confidence=0.98,
+            decide_pos=(0.80, 0.82),
+        )
+        with patch.object(runner_30p.driver, "is_accessibility_trusted", return_value=True), \
+             patch("src.auto_ap._ScreenSampler.has_permission", return_value=True), \
+             patch("src.auto_ap.find_pjsekai_window", return_value=object()), \
+             patch("src.auto_ap.VisionOCR") as mock_ocr_cls, \
+             patch.object(runner_30p, "_capture_and_ocr", return_value=(object(), dummy_rgb, [])), \
+             patch("src.auto_ap.recognize_song_select", return_value=rec_31), \
+             patch.object(runner_30p, "_sleep", return_value=True):
+            mock_ocr_cls.return_value.close.return_value = None
+            summary_30p = runner_30p.run()
+        self.assertEqual(summary_30p.songs_played, 0)
+        self.assertIn("Lv.31", summary_30p.finished_reason)
+        self.assertIn("Lv.30+", summary_30p.finished_reason)
+
+        # 3. Limit = "30+" -> Lv.30+ is ALLOWED (passes level check and reaches chart preparation)
+        runner_allow = AutoAPRunner(
+            app_cfg=AppConfig(auto_focus_game=False, use_native_bridge=False),
+            loop_cfg=AutoAPConfig(difficulty="master", max_level="30+"),
+            catalog=catalog,
+        )
+        reached_prep = {"called": False}
+
+        def stop_at_prep(*_args, **_kwargs):
+            reached_prep["called"] = True
+            runner_allow.request_stop()
+            return (object(), None, None)
+
+        with patch.object(runner_allow.driver, "is_accessibility_trusted", return_value=True), \
+             patch("src.auto_ap._ScreenSampler.has_permission", return_value=True), \
+             patch("src.auto_ap.find_pjsekai_window", return_value=object()), \
+             patch("src.auto_ap.VisionOCR") as mock_ocr_cls, \
+             patch.object(runner_allow, "_capture_and_ocr", return_value=(object(), dummy_rgb, [])), \
+             patch("src.auto_ap.recognize_song_select", return_value=rec_30p), \
+             patch.object(runner_allow, "_prepare_chart", side_effect=stop_at_prep), \
+             patch.object(runner_allow, "_enter_live_from_confirm", return_value=False), \
+             patch.object(runner_allow, "_sleep", return_value=True):
+            mock_ocr_cls.return_value.close.return_value = None
+            summary_allow = runner_allow.run()
+        self.assertTrue(reached_prep["called"])
+        self.assertNotIn("高于设定上限", summary_allow.finished_reason)
+
 
 if __name__ == "__main__":
     unittest.main()

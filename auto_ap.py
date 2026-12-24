@@ -17,7 +17,7 @@ import argparse
 import sys
 
 from src.auto_ap import AutoAPConfig, AutoAPRunner
-from src.catalog import DIFFICULTY_ORDER
+from src.catalog import DIFFICULTY_ORDER, normalize_config_level, parse_level_value
 from src.config import load_config
 
 
@@ -38,9 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--max-level",
-        type=int,
-        default=0,
-        help="仅打该难度等级及以下的歌（可选 10-38，0 表示不限；需在选歌页按楽曲Lv.升序排列）",
+        type=str,
+        default="0",
+        help="仅打该难度等级及以下的歌（支持如 30、30+、31+，0 表示不限；需在选歌页按楽曲Lv.升序排列）",
     )
     p.add_argument(
         "--max-songs",
@@ -93,9 +93,10 @@ def main(argv: list[str] | None = None) -> int:
     # Continuous auto-AP relies on visual first-note sync
     app_cfg.sync_mode = "visual_first_note"
 
+    max_lv = normalize_config_level(args.max_level)
     loop_cfg = AutoAPConfig(
         difficulty=args.difficulty,
-        max_level=args.max_level if args.max_level and args.max_level > 0 else None,
+        max_level=max_lv if parse_level_value(max_lv) > 0 else None,
         max_songs=max(0, args.max_songs),
         max_retries_per_song=max(0, args.max_retries),
         retry_via_again=not args.no_retry_again,
@@ -117,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"高亮难度:     {rec.difficulty}")
         if rec.music is not None:
             lv = (
-                rec.music.difficulties[rec.difficulty].play_level
+                rec.music.difficulties[rec.difficulty].level_label
                 if rec.difficulty and rec.difficulty in rec.music.difficulties
                 else "?"
             )

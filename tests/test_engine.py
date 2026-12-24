@@ -221,19 +221,23 @@ class TestPjskEngine(unittest.TestCase):
         focus = [
             (248, "master"),
             (250, "master"),
+            (285, "master"),
             (396, "append"),
             (487, "master"),
             (499, "append"),
             (503, "append"),
+            (543, "append"),
             (555, "append"),
             (647, "master"),
             (668, "master"),
             (668, "append"),
             (669, "master"),
             (671, "master"),
+            (676, "append"),
             (697, "master"),
             (745, "append"),
             (755, "master"),
+            (755, "append"),
             (766, "master"),
             (793, "master"),
             (813, "append"),
@@ -774,6 +778,95 @@ class TestPjskEngine(unittest.TestCase):
                     f"[499 append] sequential slides SL#1187..#1198 fragmented across {sl_fids_499}",
                 )
 
+            # 13. Verify 0543_append (Seimeisei Syndrome APPEND Lv.37 @ 81.7333s, Combo 1401 2 MISS):
+            #     SL#1728 [0..3] and SL#1698 [9..12] end with 1-tick ignore tails at 81.7339s (+0.56ms
+            #     after their final hidden 1/8-beat tick at 81.7333s inside a #TIL 10000x warp).
+            #     Previously t1 - 4ms released both fingers at 81.7299s (-3.4ms early -> 2 MISS!).
+            #     Both must now hold >= +20ms past 81.7333s so -20ms / 0ms / +20ms drift all hit 100%.
+            if (mid, diff) == (543, "append"):
+                from src.sus_parser import _TickToTime
+                conv_543 = _TickToTime(chart.ticks_per_beat, chart.bpm_changes, chart.wave_offset)
+                step_543 = max(1, chart.ticks_per_beat // 2)
+                for s_543 in chart.slides:
+                    t_checks = []
+                    for pt in s_543.points[1:-1]:
+                        if pt.kind in ("tick", "attach"):
+                            t_checks.append((pt.time, *s_543.bounds_at(pt.time)))
+                    gt_543 = ((s_543.start_point.tick // step_543) + 1) * step_543
+                    while gt_543 < s_543.end_point.tick:
+                        th_543 = conv_543.to_sec(gt_543)
+                        t_checks.append((th_543, *s_543.bounds_at(th_543)))
+                        gt_543 += step_543
+                    for tq, lq, rq in t_checks:
+                        for drift_s in (-0.020, 0.0, 0.020):
+                            self.assertTrue(
+                                _finger_covers(tq + drift_s, lq - 1.0, rq + 1.0),
+                                f"[543 append] SL#{s_543.note_id} missed tick @ {tq:.4f}s (drift={drift_s*1000:+.0f}ms)",
+                            )
+
+            # 14. Verify 0755_append (Hatsune Kyousoukyoku APPEND Lv.37+ M117 127.63..128.45s,
+            #     Combo 2198 1 MISS): SL#1974 and SL#2008 sweep 10 lanes in 66.5ms (150 lanes/s)
+            #     at 2-lane width right across 127.977..128.114s.
+            #     (a) Primary finger F0 must NOT be thrown outside [0, 2.05] to L=2.74 at 128.036s
+            #         by _human_slide_lane false-zigzag detection.
+            #     (b) Both SL#1974 and SL#2008 must receive lead+lag Phase-5b guard fingers (with
+            #         SL#1974 cleanly releasing before its late flick whip) so continuous connector
+            #         coverage across the entire 127.95..128.15s crossover stays 100% under ±20ms drift!
+            if (mid, diff) == (755, "append"):
+                s1974 = next(x for x in chart.slides if x.note_id == 1974)
+                s2008 = next(x for x in chart.slides if x.note_id == 2008)
+                # (a) No out-of-bounds jump on SL#1974 primary finger around 128.01..128.044s
+                for b in plan.batches:
+                    for op in b.ops:
+                        if op.note_id == 1974 and op.kind == "slide_move" and 128.01 <= op.time_s <= 128.044:
+                            lf_op = ((op.norm_x - cfg.lane_left) / span) * 12.0
+                            self.assertLessEqual(
+                                lf_op, 1.50,
+                                f"[755 append] SL#1974 primary jumped out of [0,2] corner: L={lf_op:.2f} @ {op.time_s:.4f}s",
+                            )
+                # (b) Both SL#1974 and SL#2008 receive >= 2 guard fingers and maintain 100% continuous
+                #     coverage across the 150 lanes/s crossover [127.97..128.13] under -20ms / 0ms / +20ms
+                for sl_m117 in (s1974, s2008):
+                    gfids_m = {
+                        op.finger_id
+                        for b in plan.batches
+                        for op in b.ops
+                        if op.note_id == sl_m117.note_id and op.kind == "slide_guard_start"
+                    }
+                    self.assertGreaterEqual(
+                        len(gfids_m), 2,
+                        f"[755 append] SL#{sl_m117.note_id} expected 2 guard fingers, got {gfids_m}",
+                    )
+                    t_chk = 127.970
+                    while t_chk <= 128.130:
+                        l_c, r_c = sl_m117.bounds_at(t_chk)
+                        for drift_s in (-0.020, 0.0, 0.020):
+                            self.assertTrue(
+                                _finger_covers(t_chk + drift_s, l_c - 1.0, r_c + 1.0),
+                                f"[755 append] SL#{sl_m117.note_id} uncovered @ {t_chk:.4f}s (drift={drift_s*1000:+.0f}ms)",
+                            )
+                        t_chk += 0.004
+
+            # 15. Verify 0285_master SL#1106 & 0676_append SL#3189 fast stepped slides (138 lanes/s)
+            #     get safe in-bounds nudged Phase-5b guards with 100% ±20ms tick coverage!
+            if (mid, diff) in ((285, "master"), (676, "append")):
+                from src.sus_parser import _TickToTime
+                conv_s = _TickToTime(chart.ticks_per_beat, chart.bpm_changes, chart.wave_offset)
+                step_s = max(1, chart.ticks_per_beat // 2)
+                for s_chk in chart.slides:
+                    t_checks = [(pt.time, *s_chk.bounds_at(pt.time)) for pt in s_chk.points[1:-1] if pt.kind in ("tick", "attach")]
+                    gt_s = ((s_chk.start_point.tick // step_s) + 1) * step_s
+                    while gt_s < s_chk.end_point.tick:
+                        th_s = conv_s.to_sec(gt_s)
+                        t_checks.append((th_s, *s_chk.bounds_at(th_s)))
+                        gt_s += step_s
+                    for tq, lq, rq in t_checks:
+                        for drift_s in (-0.020, 0.0, 0.020):
+                            self.assertTrue(
+                                _finger_covers(tq + drift_s, lq - 1.0, rq + 1.0),
+                                f"[{mid} {diff}] SL#{s_chk.note_id} missed tick @ {tq:.4f}s (drift={drift_s*1000:+.0f}ms)",
+                            )
+
     def test_til_opening_speed_visual_sync(self) -> None:
         """Verify #TIL parsing, left-continuous opening timeScale extraction, and note-speed-invariant
         visual_watch_y adaptation (fixing ANiMA APPEND 0.5x & other slow-opening charts)."""
@@ -1002,6 +1095,91 @@ class TestPjskEngine(unittest.TestCase):
             norm_chart = parse_sus_file(normal_path)
             norm_flick_ticks = {t.tick for t in norm_chart.taps if t.flick is not None}
             self.assertTrue({37440, 41280, 45120}.issubset(norm_flick_ticks))
+
+    def test_ignore_end_slide_holds_past_last_interior_tick(self) -> None:
+        """Ignore-end slides whose endpoint sits <22ms after their final hidden 1/8-beat tick
+        (e.g. 1-tick warp tails in 0543_append SL#1728/#1698, 0022_append, 0095_append, 0398_append,
+        0676_append) must hold +22ms past that tick instead of cutting off at t1 - 4ms."""
+        from src.sus_parser import _TickToTime
+
+        # Synthetic 1-tick ignore-end slide: start @ beat 4 (1920), step @ beat 6 (2880),
+        # ignore-end @ tick 2881 (BPM 120 -> tick 2880 = 3.0000s, tick 2881 = 3.0010s).
+        # Must NOT release at 3.0010 - 0.004 = 2.9970s; must hold past 3.020s (+20ms drift).
+        sus_1tick = (
+            '#REQUEST "ticks_per_beat 480"\n'
+            "#00002: 4\n"
+            "#BPM01: 120\n"
+            "#00008: 01\n"
+            "#00132a:1300\n"
+            "#00132a:" + "00" * 960 + "53" + "00" * 959 + "\n"
+            "#00132a:" + "00" * 961 + "23" + "00" * 958 + "\n"
+            "#00112:" + "00" * 961 + "73" + "00" * 958 + "\n"
+        )
+        syn_chart = parse_sus(sus_1tick)
+        self.assertEqual(len(syn_chart.slides), 1)
+        sl = syn_chart.slides[0]
+        self.assertEqual(sl.end_point.kind, "ignore")
+        self.assertEqual(sl.end_point.tick, 2881)
+        cfg = AppConfig()
+        syn_plan = build_native_touch_plan(syn_chart, cfg)
+        end_ops = [op for b in syn_plan.batches for op in b.ops if op.note_id == sl.note_id and op.phase == 3]
+        self.assertEqual(len(end_ops), 1)
+        self.assertGreaterEqual(end_ops[0].time_s, 3.020, f"Released too early: {end_ops[0].time_s:.4f}s")
+
+        # Also verify real cached charts affected by 1-tick / <22ms ignore-end tails
+        charts_dir = Path(__file__).resolve().parent.parent / "data" / "charts"
+        span = cfg.lane_right - cfg.lane_left
+        for fname in ("0022_append.sus", "0095_append.sus", "0398_append.sus", "0543_append.sus", "0676_append.sus"):
+            p = charts_dir / fname
+            if not p.exists():
+                continue
+            ch = parse_sus_file(p)
+            pl = build_native_touch_plan(ch, cfg)
+            self.assertEqual(pl.warnings, [], f"[{fname}] warnings: {pl.warnings}")
+            conv = _TickToTime(ch.ticks_per_beat, ch.bpm_changes, ch.wave_offset)
+            step = max(1, ch.ticks_per_beat // 2)
+            segs: dict[int, list[tuple[float, float, list[tuple[float, float]]]]] = {}
+            open_f: dict[int, list[tuple[float, float]]] = {}
+            for b in pl.batches:
+                for op in b.ops:
+                    lf = ((op.norm_x - cfg.lane_left) / span) * 12.0
+                    if op.phase == 0:
+                        open_f[op.finger_id] = [(op.time_s, lf)]
+                    elif op.phase == 1 and op.finger_id in open_f:
+                        open_f[op.finger_id].append((op.time_s, lf))
+                    elif op.phase == 3:
+                        pts = open_f.pop(op.finger_id, [])
+                        pts.append((op.time_s, lf))
+                        if len(pts) >= 2:
+                            segs.setdefault(op.finger_id, []).append((pts[0][0], pts[-1][0], pts))
+
+            def _cov(tq: float, lmin: float, lmax: float) -> bool:
+                for f_segs in segs.values():
+                    for ta, tb, pts in f_segs:
+                        if ta <= tq + 0.002 and tb >= tq:
+                            lq = pts[0][1] if tq <= pts[0][0] else pts[-1][1]
+                            for i in range(len(pts) - 1):
+                                if pts[i][0] <= tq <= pts[i + 1][0]:
+                                    dt = pts[i + 1][0] - pts[i][0]
+                                    lq = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * ((tq - pts[i][0]) / dt if dt > 1e-6 else 0.0)
+                                    break
+                            if lmin <= lq <= lmax:
+                                return True
+                return False
+
+            for s in ch.slides:
+                if s.end_point.kind != "ignore":
+                    continue
+                gt = ((s.start_point.tick // step) + 1) * step
+                while gt < s.end_point.tick:
+                    th = conv.to_sec(gt)
+                    l_h, r_h = s.bounds_at(th)
+                    for drift_s in (-0.020, 0.0, 0.020):
+                        self.assertTrue(
+                            _cov(th + drift_s, l_h - 1.0, r_h + 1.0),
+                            f"[{fname}] ignore-end SL#{s.note_id} missed htick @ {th:.4f}s (drift={drift_s*1000:+.0f}ms)",
+                        )
+                    gt += step
 
     def test_screen_sampler_page_aligned_grab(self) -> None:
         sampler = _ScreenSampler()

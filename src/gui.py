@@ -421,7 +421,7 @@ class PjskAutoApp:
         select_idx = 0
         for idx, m in enumerate(self.filtered_musics):
             diffs = "/".join(
-                f"{d.difficulty[:3].upper()}{d.play_level}"
+                f"{d.difficulty[:3].upper()}{d.level_label}"
                 for d in m.sorted_difficulties()
                 if d.difficulty in ("master", "append")
             )
@@ -440,7 +440,7 @@ class PjskAutoApp:
         m = self.filtered_musics[sel[0]]
         self.selected_music = m
         opts = [
-            f"{d.difficulty.upper()}  LV.{d.play_level} ({d.total_note_count} notes)"
+            f"{d.difficulty.upper()}  LV.{d.level_label} ({d.total_note_count} notes)"
             for d in m.sorted_difficulties()
         ]
         self.diff_combo["values"] = opts

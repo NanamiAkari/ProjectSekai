@@ -5,7 +5,7 @@ import json
 import plistlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
@@ -52,8 +52,8 @@ class AppConfig:
     # Remember last selected song/difficulty
     last_music_id: int = 1
     last_difficulty: str = "master"
-    # Auto-AP max level filter (0 = unlimited, 10..38 = stop when lowest un-AP song exceeds this level)
-    auto_ap_max_level: int = 0
+    # Auto-AP max level filter (0 = unlimited; int like 30 or '+' string like '30+' = stop when lowest un-AP song exceeds this level)
+    auto_ap_max_level: Union[int, str] = 0
 
     # Debug / safety
     use_native_bridge: bool = True

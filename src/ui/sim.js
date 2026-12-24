@@ -519,7 +519,8 @@
       const c = this.chart;
       const miniTitle = document.getElementById("simMiniTitle");
       if (miniTitle && c) {
-        const lv = c.level ? ` Lv.${c.level}` : "";
+        const lvText = c.level_label || (c.level ? `${c.level}${c.is_plus ? "+" : ""}` : "");
+        const lv = lvText ? ` Lv.${lvText}` : "";
         miniTitle.textContent = `[${c.music_id}] ${c.title} · ${c.difficulty.toUpperCase()}${lv}`;
       }
     }

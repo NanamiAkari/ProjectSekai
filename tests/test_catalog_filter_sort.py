@@ -5,9 +5,17 @@ import json
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from unittest.mock import patch
 
-from src.catalog import DIFFICULTY_ORDER, UNIT_ORDER, MusicCatalog
+from src.catalog import (
+    DIFFICULTY_ORDER,
+    UNIT_ORDER,
+    MusicCatalog,
+    format_level_value,
+    normalize_config_level,
+    parse_level_value,
+)
 from src.web_server import EngineController, make_handler
 
 
@@ -107,6 +115,55 @@ class TestCatalogFilterSort(unittest.TestCase):
         top_levels = [m.difficulties["master"].play_level for m in comp_hits[:5]]
         self.assertEqual(top_levels, sorted(top_levels, reverse=True))
 
+    def test_plus_difficulty_parsing_and_sorting(self) -> None:
+        # Level helper functions
+        self.assertEqual(parse_level_value("30+"), 30.5)
+        self.assertEqual(parse_level_value("30＋"), 30.5)
+        self.assertEqual(parse_level_value("Lv.30+"), 30.5)
+        self.assertEqual(parse_level_value(30), 30.0)
+        self.assertEqual(format_level_value(30.5), "30+")
+        self.assertEqual(format_level_value(30.0), "30")
+        self.assertEqual(normalize_config_level("30+"), "30+")
+        self.assertEqual(normalize_config_level(30.5), "30+")
+        self.assertEqual(normalize_config_level("30"), 30)
+        self.assertEqual(normalize_config_level(0), 0)
+
+        # Cached JP master DB contains '+' charts (e.g. master 30+ / 37+, append 37+)
+        plus_masters = [
+            m for m in self.catalog.musics.values()
+            if "master" in m.difficulties and m.difficulties["master"].is_plus
+        ]
+        self.assertGreater(len(plus_masters), 100)
+        sample_30p = next(
+            (m for m in plus_masters if m.difficulties["master"].play_level == 30),
+            None,
+        )
+        self.assertIsNotNone(sample_30p)
+        assert sample_30p is not None
+        self.assertEqual(sample_30p.difficulties["master"].level_label, "30+")
+        self.assertEqual(sample_30p.difficulties["master"].sort_level, 30.5)
+
+        # Verify strict ordering: 30 < 30+ < 31 in ascending level sort
+        hits_asc = self.catalog.search("", limit=0, difficulty="master", sort_by="level", sort_dir="asc")
+        labels_asc = [m.difficulties["master"].level_label for m in hits_asc]
+        self.assertIn("30", labels_asc)
+        self.assertIn("30+", labels_asc)
+        self.assertIn("31", labels_asc)
+        last_30 = len(labels_asc) - 1 - labels_asc[::-1].index("30")
+        first_30p = labels_asc.index("30+")
+        last_30p = len(labels_asc) - 1 - labels_asc[::-1].index("30+")
+        first_31 = labels_asc.index("31")
+        self.assertLess(last_30, first_30p)
+        self.assertLess(last_30p, first_31)
+
+        # Available level options include '+' levels in sorted order
+        opts = self.catalog.available_level_labels(min_level=10)
+        self.assertIn("30", opts)
+        self.assertIn("30+", opts)
+        self.assertIn("37+", opts)
+        self.assertLess(opts.index("30"), opts.index("30+"))
+        self.assertLess(opts.index("30+"), opts.index("31"))
+
     def test_web_api_songs_endpoint(self) -> None:
         ctrl = EngineController()
         ctrl.catalog = self.catalog
@@ -135,8 +192,42 @@ class TestCatalogFilterSort(unittest.TestCase):
                 self.assertIn("published_at", s)
                 exp = next((d for d in s["difficulties"] if d["name"] == "expert"), None)
                 self.assertIsNotNone(exp)
+                self.assertIn("is_plus", exp)
+                self.assertIn("level_label", exp)
                 levels.append(exp["level"])
             self.assertEqual(levels, sorted(levels))
+
+            # Verify MASTER '+' levels serialize and sort properly over HTTP
+            with urlopen(
+                f"http://127.0.0.1:{port}/api/songs?difficulty=master&sort_by=level&sort_dir=desc&limit=0",
+                timeout=5,
+            ) as resp:
+                master_payload = json.loads(resp.read().decode("utf-8"))
+            master_diffs = [
+                next(d for d in s["difficulties"] if d["name"] == "master")
+                for s in master_payload["songs"]
+            ]
+            self.assertTrue(any(d["is_plus"] and d["level_label"].endswith("+") for d in master_diffs))
+            sort_vals = [d["sort_level"] for d in master_diffs]
+            self.assertEqual(sort_vals, sorted(sort_vals, reverse=True))
+
+            # Verify /api/state exposes level_options with '+' levels and /api/config accepts "30+"
+            with urlopen(f"http://127.0.0.1:{port}/api/state", timeout=5) as resp:
+                state_payload = json.loads(resp.read().decode("utf-8"))
+            self.assertIn("30+", state_payload["level_options"])
+            self.assertIn("catalog_version", state_payload)
+
+            with patch("src.web_server.save_config"):
+                req = Request(
+                    f"http://127.0.0.1:{port}/api/config",
+                    data=json.dumps({"auto_ap_max_level": "30+"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(req, timeout=5) as resp:
+                    cfg_res = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(cfg_res["ok"])
+            self.assertEqual(cfg_res["config"]["auto_ap_max_level"], "30+")
 
             # Also verify HTML page is served cleanly
             with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as resp:

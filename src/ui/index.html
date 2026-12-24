@@ -973,6 +973,9 @@ const state = {
   songById: {},
   songsTotal: 0,
   catalogTotal: 0,
+  catalogVersion: 0,
+  serverLevelOptions: [],
+  levelOptionsKey: "",
   songsLoadedOnce: false,
   fetchSeq: 0,
   filterUnit: "all",
@@ -1028,6 +1031,43 @@ function appendLogs(items) {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+}
+
+function formatDiffLevel(d) {
+  if (!d) return "";
+  if (d.level_label != null && String(d.level_label).trim() !== "") return String(d.level_label);
+  if (d.level == null) return "";
+  return `${d.level}${d.is_plus ? "+" : ""}`;
+}
+
+function parseLevelSortVal(raw) {
+  if (raw == null || raw === "" || raw === 0 || raw === "0") return 0;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    const base = Math.floor(raw);
+    return base + ((raw - base) >= 0.25 ? 0.5 : 0);
+  }
+  const s = String(raw).trim().replace("＋", "+").replace(/^lv\.?\s*/i, "").replace(/\s+/g, "");
+  if (!s || s === "0") return 0;
+  const m = /^(\d{1,2})(\+)?$/.exec(s);
+  if (m) return parseInt(m[1], 10) + (m[2] ? 0.5 : 0);
+  const num = parseFloat(s);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const base = Math.floor(num);
+  return base + ((num - base) >= 0.25 ? 0.5 : 0);
+}
+
+function formatMaxLevelOption(raw) {
+  const val = parseLevelSortVal(raw);
+  if (val <= 0) return "0";
+  const base = Math.floor(val);
+  return (val - base) >= 0.25 ? `${base}+` : String(base);
+}
+
+function toConfigMaxLevel(raw) {
+  const opt = formatMaxLevelOption(raw);
+  if (opt === "0") return 0;
+  return opt.endsWith("+") ? opt : parseInt(opt, 10);
 }
 
 async function copyText(text) {
@@ -1127,7 +1167,7 @@ function renderDiffs() {
   for (const d of available) {
     const btn = document.createElement("button");
     btn.className = `diff-pill ${d.name}` + (d.name === state.selectedDiff ? " active" : "");
-    btn.textContent = `${d.name.toUpperCase()} ${d.level}`;
+    btn.textContent = `${d.name.toUpperCase()} ${formatDiffLevel(d)}`;
     btn.title = `${d.notes} notes`;
     btn.onclick = () => {
       state.selectedDiff = d.name;
@@ -1198,14 +1238,14 @@ function renderSongList() {
       const target = diffs.find(d => d.name === diffFilter);
       if (target) {
         const short = DIFF_SHORT[target.name] || target.name.slice(0, 3).toUpperCase();
-        lvHtml = `<span class="lv-badge ${target.name}">${short} ${target.level}</span>`;
+        lvHtml = `<span class="lv-badge ${target.name}">${escapeHtml(short)} ${escapeHtml(formatDiffLevel(target))}</span>`;
       }
     } else {
       const top = diffs.filter(d => d.name === "master" || d.name === "append");
       const show = top.length ? top : diffs.slice(-1);
       lvHtml = show.map(d => {
         const short = DIFF_SHORT[d.name] || d.name.slice(0, 3).toUpperCase();
-        return `<span class="lv-badge ${d.name}">${short} ${d.level}</span>`;
+        return `<span class="lv-badge ${d.name}">${escapeHtml(short)} ${escapeHtml(formatDiffLevel(d))}</span>`;
       }).join("");
     }
 
@@ -1311,15 +1351,37 @@ function drawLanePreview() {
   }
 }
 
-function populateMaxLevelSelect() {
+function populateMaxLevelSelect(serverOptions = null, preserveValue = null) {
   const sel = document.getElementById("autoApMaxLevel");
-  if (!sel || sel.options.length > 1) return;
-  for (let lv = 10; lv <= 38; lv++) {
-    const opt = document.createElement("option");
-    opt.value = String(lv);
-    opt.textContent = `≤ Lv.${lv}`;
-    sel.appendChild(opt);
+  if (!sel) return;
+  if (Array.isArray(serverOptions)) {
+    state.serverLevelOptions = serverOptions;
   }
+  const currentVal = preserveValue != null ? formatMaxLevelOption(preserveValue) : formatMaxLevelOption(sel.value);
+  const optionSet = new Set();
+  for (let lv = 10; lv <= 38; lv++) {
+    optionSet.add(String(lv));
+    if (lv >= 24 && lv <= 37) optionSet.add(`${lv}+`);
+  }
+  for (const raw of state.serverLevelOptions) {
+    const norm = formatMaxLevelOption(raw);
+    if (norm !== "0") optionSet.add(norm);
+  }
+  if (currentVal !== "0") optionSet.add(currentVal);
+
+  const sorted = Array.from(optionSet).sort((a, b) => parseLevelSortVal(a) - parseLevelSortVal(b));
+  const key = sorted.join(",");
+  if (key !== state.levelOptionsKey) {
+    state.levelOptionsKey = key;
+    sel.innerHTML = '<option value="0">难度不限</option>';
+    for (const label of sorted) {
+      const opt = document.createElement("option");
+      opt.value = label;
+      opt.textContent = `≤ Lv.${label}`;
+      sel.appendChild(opt);
+    }
+  }
+  sel.value = currentVal;
 }
 populateMaxLevelSelect();
 
@@ -1331,7 +1393,7 @@ function hydrateConfig(cfg) {
     : "visual_first_note";
   document.getElementById("syncMode").value = validMode;
   document.getElementById("quickLead").value = cfg.lead_ms;
-  document.getElementById("autoApMaxLevel").value = String(cfg.auto_ap_max_level || 0);
+  populateMaxLevelSelect(null, cfg.auto_ap_max_level || 0);
   document.getElementById("cfgLead").value = cfg.lead_ms;
   document.getElementById("cfgFlickLead").value = cfg.flick_lead_ms;
   document.getElementById("cfgVisLead").value = cfg.visual_trigger_lead_ms;
@@ -1361,6 +1423,10 @@ async function fetchSongs() {
   state.songsTotal = typeof data.total === "number" ? data.total : state.songs.length;
   state.catalogTotal = typeof data.catalog_total === "number" ? data.catalog_total : state.songsTotal;
   state.songsLoadedOnce = true;
+  if (state.selectedMusic && state.songById[state.selectedMusic.id]) {
+    state.selectedMusic = state.songById[state.selectedMusic.id];
+    renderDiffs();
+  }
   updateFilterMeta();
   renderSongList();
 }
@@ -1377,25 +1443,43 @@ async function pollState() {
       if (typeof syncDragRegions === "function") requestAnimationFrame(syncDragRegions);
     }
 
+    if (Array.isArray(s.level_options) && s.level_options.length) {
+      populateMaxLevelSelect(s.level_options);
+    }
     if (!state.configHydrated && s.config) {
       state.configHydrated = true;
       state.selectedDiff = s.active_difficulty || "master";
       hydrateConfig(s.config);
     }
-    if (s.selected_music && (
+    const catalogUpdated = !!(s.catalog_version && s.catalog_version !== state.catalogVersion);
+    if (catalogUpdated) {
+      state.catalogVersion = s.catalog_version;
+    }
+    const isInitialOrActiveSwitch = !!(s.selected_music && (
       !state.selectedMusic ||
       ((s.status === "waiting" || s.status === "playing") &&
        (state.selectedMusic.id !== s.selected_music.id || state.selectedDiff !== s.active_difficulty))
+    ));
+    if (s.selected_music && (
+      isInitialOrActiveSwitch ||
+      (catalogUpdated && state.selectedMusic && state.selectedMusic.id === s.selected_music.id)
     )) {
       state.selectedMusic = s.selected_music;
-      if (s.active_difficulty) state.selectedDiff = s.active_difficulty;
+      if (isInitialOrActiveSwitch && s.active_difficulty) state.selectedDiff = s.active_difficulty;
       renderDiffs();
       renderSongList();
     }
     if (s.status === "loading") {
       state.songsLoadedOnce = false;
-    } else if (s.catalog_count > 0 && !state.songsLoadedOnce) {
+    } else if (s.catalog_count > 0 && (!state.songsLoadedOnce || catalogUpdated)) {
       fetchSongs();
+      if (catalogUpdated) {
+        if (isChartsTabActive()) refreshChartImportPanel();
+        const simPane = document.getElementById("tab-sim");
+        if (chartSim && state.selectedMusic && !chartSim.liveActive && simPane && simPane.classList.contains("active")) {
+          chartSim.loadChart(state.selectedMusic.id, state.selectedDiff, true);
+        }
+      }
     }
     if (s.last_verify) {
       state.lastVerify = s.last_verify;
@@ -1792,7 +1876,7 @@ async function refreshChartImportPanel() {
           return `
             <div class="chart-diff-row${isActive ? " active-diff" : ""}" data-chart-diff="${escapeHtml(d.name)}">
               <div class="chart-diff-info">
-                <span class="lv-badge ${escapeHtml(d.name)}">${escapeHtml(d.name.toUpperCase())} ${d.level}</span>
+                <span class="lv-badge ${escapeHtml(d.name)}">${escapeHtml(d.name.toUpperCase())} ${escapeHtml(formatDiffLevel(d))}</span>
                 <span class="chart-cache-tag ${d.cached ? "ok" : "miss"}">${d.cached ? `✓ 已缓存 · ${kb}` : "○ 未下载"}</span>
               </div>
               <div class="chart-diff-actions">
@@ -2077,14 +2161,15 @@ document.getElementById("startBtn").onclick = async () => {
 };
 
 document.getElementById("autoApMaxLevel").onchange = (e) => {
-  const lv = parseInt(e.target.value, 10) || 0;
-  apiPost("/api/config", { auto_ap_max_level: lv });
-  showToast(lv > 0 ? `连续未AP上限已设为 ≤ Lv.${lv}` : "连续未AP难度上限已取消", "info", 1800);
+  const lvLabel = formatMaxLevelOption(e.target.value);
+  const lvPayload = toConfigMaxLevel(lvLabel);
+  apiPost("/api/config", { auto_ap_max_level: lvPayload });
+  showToast(lvLabel !== "0" ? `连续未AP上限已设为 ≤ Lv.${lvLabel}` : "连续未AP难度上限已取消", "info", 1800);
 };
 
 document.getElementById("autoApBtn").onclick = async () => {
   const btn = document.getElementById("autoApBtn");
-  const maxLevel = parseInt(document.getElementById("autoApMaxLevel").value, 10) || 0;
+  const maxLevel = toConfigMaxLevel(document.getElementById("autoApMaxLevel").value);
   setButtonsLoading([btn], "⏳ 启动中...");
   try {
     await apiPost("/api/config", {

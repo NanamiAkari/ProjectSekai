@@ -17,7 +17,13 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from PIL import Image
 
-from .catalog import DIFFICULTY_ORDER, MusicCatalog, MusicEntry
+from .catalog import (
+    DIFFICULTY_ORDER,
+    MusicCatalog,
+    MusicEntry,
+    format_level,
+    parse_level_value,
+)
 from .config import CACHE_DIR
 from .sync_detector import WindowRect, _CGPoint, _CGRect, _CGSize, _ScreenSampler, find_pjsekai_window
 
@@ -87,7 +93,7 @@ class SongRecognitionResult:
     confidence: float = 0.0
     ocr_title: str = ""
     ocr_composer: str = ""
-    ocr_levels: Dict[str, int] = field(default_factory=dict)
+    ocr_levels: Dict[str, str] = field(default_factory=dict)
     decide_pos: Optional[Tuple[float, float]] = None
     reason: str = ""
 
@@ -514,51 +520,80 @@ def _extract_difficulty_anchors(boxes: Sequence[OCRBox]) -> List[Tuple[str, floa
 def _extract_difficulty_levels(
     boxes: Sequence[OCRBox],
     anchors: Sequence[Tuple[str, float, float]],
-) -> Tuple[Dict[str, int], Dict[str, Tuple[float, float]]]:
-    """Match level numbers (e.g. 7, 13, 19, 27, 31) above difficulty labels."""
-    num_boxes: List[Tuple[int, float, float]] = []
+) -> Tuple[Dict[str, str], Dict[str, Tuple[float, float]]]:
+    """Match level labels (e.g. 7, 13, 19, 27, 30+) above difficulty labels."""
+    num_boxes: List[Tuple[int, bool, float, float]] = []
+    plus_boxes: List[Tuple[float, float]] = []
     for b in boxes:
         if b.x < 0.58 or not (0.61 <= b.cy <= 0.74):
             continue
         cleaned = unicodedata.normalize("NFKC", b.text).strip()
-        m = re.fullmatch(r"(\d{1,2})", cleaned)
+        compact = re.sub(r"\s+", "", cleaned)
+        if compact == "+":
+            plus_boxes.append((b.cx, b.cy))
+            continue
+        m = re.fullmatch(r"(\d{1,2})(\+)?", compact)
         if not m:
-            # Occasionally OCR merges two nearby numbers or attaches a dot
-            m2 = re.match(r"^(\d{1,2})[.,]?$", cleaned)
+            # Occasionally OCR attaches a dot/comma or trailing punctuation
+            m2 = re.match(r"^(\d{1,2})(\+)?[.,]?$", compact)
             if not m2:
                 continue
             val = int(m2.group(1))
+            is_plus = bool(m2.group(2))
         else:
             val = int(m.group(1))
-        if 1 <= val <= 40:
-            num_boxes.append((val, b.cx, b.cy))
+            is_plus = bool(m.group(2))
+        if 1 <= val <= 45:
+            num_boxes.append((val, is_plus, b.cx, b.cy))
 
-    levels: Dict[str, int] = {}
+    # Merge standalone superscript "+" OCR boxes immediately to the right of a level number
+    if plus_boxes and num_boxes:
+        matched_idx = set()
+        for px, py in plus_boxes:
+            best_i = None
+            best_dist = 1e9
+            for i, (_val, _is_plus, nx, ny) in enumerate(num_boxes):
+                dx = px - nx
+                dy = abs(py - ny)
+                if -0.005 <= dx <= 0.042 and dy <= 0.035:
+                    dist = dx * dx + dy * dy
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_i = i
+            if best_i is not None:
+                matched_idx.add(best_i)
+        if matched_idx:
+            num_boxes = [
+                (val, True if i in matched_idx else is_plus, nx, ny)
+                for i, (val, is_plus, nx, ny) in enumerate(num_boxes)
+            ]
+
+    levels: Dict[str, str] = {}
     circle_centers: Dict[str, Tuple[float, float]] = {}
 
     for diff, ax, ay in anchors:
-        # Look for closest number horizontally within 0.045 above label_y
+        # Look for closest number horizontally within 0.055 above label_y
         best = None
         best_dx = 0.055
-        for val, nx, ny in num_boxes:
+        for val, is_plus, nx, ny in num_boxes:
             dx = abs(nx - ax)
             dy = ay - ny
             if dx < best_dx and 0.015 <= dy <= 0.11:
                 best_dx = dx
-                best = (val, nx, ny)
+                best = (val, is_plus, nx, ny)
         if best is not None:
-            levels[diff] = best[0]
-            circle_centers[diff] = (best[1], best[2])
+            levels[diff] = format_level(best[0], best[1])
+            circle_centers[diff] = (best[2], best[3])
         else:
             # Estimate circle center directly above label
             circle_centers[diff] = (ax, max(0.60, ay - 0.062))
 
     # Fallback: if labels weren't parsed but 5 or 6 ordered numbers exist in the circle row
     if not levels and len(num_boxes) in (5, 6):
-        num_boxes.sort(key=lambda t: t[1])
+        num_boxes.sort(key=lambda t: t[2])
         diffs = DIFFICULTY_ORDER[: len(num_boxes)]
-        for diff, (val, nx, ny) in zip(diffs, num_boxes):
-            levels[diff] = val
+        for diff, (val, is_plus, nx, ny) in zip(diffs, num_boxes):
+            levels[diff] = format_level(val, is_plus)
             circle_centers[diff] = (nx, ny)
 
     return levels, circle_centers
@@ -740,13 +775,23 @@ def recognize_song_select(
 
         l_sim = 0.0
         if levels:
-            matches = 0
+            matches = 0.0
             total = 0
-            for d_name, lv in levels.items():
+            for d_name, lv_raw in levels.items():
                 if d_name in entry.difficulties:
                     total += 1
-                    if entry.difficulties[d_name].play_level == lv:
-                        matches += 1
+                    d_info = entry.difficulties[d_name]
+                    ocr_val = parse_level_value(lv_raw)
+                    ocr_int = int(ocr_val)
+                    ocr_plus = (ocr_val - ocr_int) >= 0.25
+                    if d_info.play_level == ocr_int:
+                        if d_info.is_plus == ocr_plus:
+                            matches += 1.0
+                        elif not ocr_plus and d_info.is_plus:
+                            # Vision OCR may miss a small superscript "+"; keep high credit
+                            matches += 0.85
+                        else:
+                            matches += 0.65
             if total > 0:
                 l_sim = matches / float(max(total, len(levels)))
 
@@ -768,8 +813,13 @@ def recognize_song_select(
         if difficulty:
             if difficulty in entry.difficulties:
                 score += 0.06
-                if difficulty in levels and entry.difficulties[difficulty].play_level == levels[difficulty]:
-                    score += 0.04
+                if difficulty in levels:
+                    d_info = entry.difficulties[difficulty]
+                    ocr_val = parse_level_value(levels[difficulty])
+                    ocr_int = int(ocr_val)
+                    ocr_plus = (ocr_val - ocr_int) >= 0.25
+                    if d_info.play_level == ocr_int:
+                        score += 0.04 if d_info.is_plus == ocr_plus else 0.025
             else:
                 score -= 0.25
 

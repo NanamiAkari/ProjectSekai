@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-v1.0.0}"
+VERSION="${1:-v1.1.0}"
 OUT_DIR="${2:-$ROOT/dist}"
 PKG_NAME="PJSK-Auto-${VERSION}-macOS-arm64"
 STAGE_DIR="$(mktemp -d)/${PKG_NAME}"
@@ -11,8 +11,8 @@ trap 'rm -rf "$(dirname "$STAGE_DIR")"' EXIT
 
 cd "$ROOT"
 
-echo "Building PJSK Auto.app..."
-python3 "$ROOT/macos_app/build_app.py"
+echo "Building PJSK Auto.app (${VERSION})..."
+PJSK_APP_VERSION="${VERSION#v}" python3 "$ROOT/macos_app/build_app.py"
 codesign -v "$ROOT/PJSK Auto.app"
 
 echo "Staging release package: $PKG_NAME"

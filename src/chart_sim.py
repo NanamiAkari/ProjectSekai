@@ -355,6 +355,8 @@ def build_chart_sim_payload(
     title_zh: str = "",
     composer: str = "",
     level: int = 0,
+    is_plus: bool = False,
+    level_label: str = "",
     cfg: Optional[AppConfig] = None,
     include_touches: bool = False,
 ) -> Dict[str, Any]:
@@ -431,6 +433,10 @@ def build_chart_sim_payload(
     combo_times = _build_combo_times(chart, converter)
     duration_s = round(max(1.0, chart.last_note_time + 1.2), 3)
 
+    resolved_level_label = level_label or (
+        f"{level}+" if level and is_plus else (str(level) if level else "")
+    )
+
     payload: Dict[str, Any] = {
         "ok": True,
         "music_id": music_id,
@@ -439,6 +445,8 @@ def build_chart_sim_payload(
         "title_zh": title_zh,
         "composer": composer,
         "level": level,
+        "is_plus": bool(is_plus),
+        "level_label": resolved_level_label,
         "first_note_s": round(chart.first_note_time, 4),
         "last_note_s": round(chart.last_note_time, 4),
         "duration_s": duration_s,

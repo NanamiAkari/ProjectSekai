@@ -22,7 +22,7 @@ def cmd_search(query: str) -> int:
     cat.load()
     hits = cat.search(query, limit=25)
     for m in hits:
-        diffs = ", ".join(f"{d.difficulty}:{d.play_level}" for d in m.sorted_difficulties())
+        diffs = ", ".join(f"{d.difficulty}:{d.level_label}" for d in m.sorted_difficulties())
         print(f"[{m.id:03d}] {m.title} ({m.composer}) | {diffs}")
     return 0
 

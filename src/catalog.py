@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import requests
 
@@ -177,11 +177,88 @@ def _is_subsequence(needle: str, haystack: str) -> bool:
     return all(ch in it for ch in needle)
 
 
+def format_level(play_level: int, is_plus: bool = False) -> str:
+    """Format a PJSK chart level for display (e.g. 30 -> '30', 30 + is_plus -> '30+')."""
+    lv = int(play_level or 0)
+    if lv <= 0:
+        return "0"
+    return f"{lv}+" if is_plus else str(lv)
+
+
+def level_sort_value(play_level: int, is_plus: bool = False) -> float:
+    """Return an exact sortable numeric level (e.g. 30 -> 30.0, 30+ -> 30.5)."""
+    lv = int(play_level or 0)
+    if lv <= 0:
+        return 0.0
+    return float(lv) + (0.5 if is_plus else 0.0)
+
+
+def parse_level_value(raw: Any) -> float:
+    """Parse an integer/float/string level (e.g. 30, 30.5, '30+', 'Lv.30＋') to exact float (.0 or .5)."""
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        if val <= 0:
+            return 0.0
+        base = int(val)
+        return float(base) + (0.5 if (val - base) >= 0.25 else 0.0)
+    s = unicodedata.normalize("NFKC", str(raw)).strip()
+    if not s:
+        return 0.0
+    s = re.sub(r"^lv\.?\s*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s+", "", s)
+    if s in ("0", "0.0"):
+        return 0.0
+    m = re.fullmatch(r"(\d{1,2})(\+)?", s)
+    if m:
+        lv = int(m.group(1))
+        return level_sort_value(lv, bool(m.group(2)))
+    try:
+        val = float(s)
+    except ValueError:
+        return 0.0
+    if val <= 0:
+        return 0.0
+    base = int(val)
+    return float(base) + (0.5 if (val - base) >= 0.25 else 0.0)
+
+
+def format_level_value(val: Any) -> str:
+    """Format a parsed level value (e.g. 30.5 -> '30+', 30.0 -> '30', 0 -> '0')."""
+    num = parse_level_value(val)
+    if num <= 0:
+        return "0"
+    base = int(num)
+    return format_level(base, (num - base) >= 0.25)
+
+
+def normalize_config_level(raw: Any, min_level: float = 10.0, max_level: float = 45.0) -> Union[int, str]:
+    """Normalize a user-configured max level to 0 (unlimited), int (e.g. 30), or str (e.g. '30+')."""
+    num = parse_level_value(raw)
+    if num <= 0:
+        return 0
+    num = max(min_level, min(max_level, num))
+    base = int(num)
+    if (num - base) >= 0.25:
+        return f"{base}+"
+    return base
+
+
 @dataclass
 class DifficultyInfo:
     difficulty: str
     play_level: int
     total_note_count: int
+    is_plus: bool = False
+
+    @property
+    def level_label(self) -> str:
+        return format_level(self.play_level, self.is_plus)
+
+    @property
+    def sort_level(self) -> float:
+        return level_sort_value(self.play_level, self.is_plus)
 
 
 @dataclass
@@ -212,14 +289,14 @@ class MusicEntry:
             if d in self.difficulties
         ]
 
-    def level_for(self, difficulty: str = "") -> int:
+    def level_for(self, difficulty: str = "") -> float:
         diff = (difficulty or "").strip().lower()
         if diff and diff != "all":
             info = self.difficulties.get(diff)
-            return info.play_level if info else 0
+            return info.sort_level if info else 0.0
         if not self.difficulties:
-            return 0
-        return max(d.play_level for d in self.difficulties.values())
+            return 0.0
+        return max(d.sort_level for d in self.difficulties.values())
 
     def rebuild_search_index(self) -> None:
         fields: List[Tuple[str, str, int]] = []
@@ -526,6 +603,7 @@ class MusicCatalog:
                 difficulty=diff_name,
                 play_level=int(d.get("playLevel", 0)),
                 total_note_count=int(d.get("totalNoteCount", 0)),
+                is_plus=bool(d.get("isPlus", False)),
             )
 
         self.musics = entries
@@ -538,6 +616,17 @@ class MusicCatalog:
                 self.sync_unknown_composers(background=use_bg, on_complete=on_composer_sync)
 
         return self.musics
+
+    def available_level_labels(self, min_level: int = 10) -> List[str]:
+        """Return sorted unique level labels (>= min_level) present in the loaded catalog."""
+        vals = set()
+        for lv in range(max(1, min_level), 39):
+            vals.add(float(lv))
+        for m in self.musics.values():
+            for d in m.difficulties.values():
+                if d.play_level >= min_level:
+                    vals.add(d.sort_level)
+        return [format_level_value(v) for v in sorted(vals)]
 
     def search(
         self,
@@ -564,9 +653,9 @@ class MusicCatalog:
         if diff_norm and diff_norm != "all":
             items = [m for m in items if diff_norm in m.difficulties]
 
-        def _sort_key(m: MusicEntry) -> Tuple[int, ...]:
+        def _sort_key(m: MusicEntry) -> Tuple[Any, ...]:
             if sort_mode == "level":
-                master_lv = m.difficulties["master"].play_level if "master" in m.difficulties else 0
+                master_lv = m.difficulties["master"].sort_level if "master" in m.difficulties else 0.0
                 return (m.level_for(diff_norm), master_lv, m.published_at, m.seq, m.id)
             return (m.published_at, m.seq, m.id)
 

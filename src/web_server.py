@@ -16,12 +16,19 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import parse_qs, urlparse
 
 from .auto_ap import AutoAPConfig, AutoAPRunner
 from .auto_story import AutoStoryConfig, AutoStoryRunner
-from .catalog import DIFFICULTY_ORDER, UNIT_META, MusicCatalog, MusicEntry
+from .catalog import (
+    DIFFICULTY_ORDER,
+    UNIT_META,
+    MusicCatalog,
+    MusicEntry,
+    normalize_config_level,
+    parse_level_value,
+)
 from .chart_sim import build_chart_sim_payload
 from .config import (
     AppConfig,
@@ -76,6 +83,7 @@ class EngineController:
 
         self.status: str = "loading"  # loading | idle | waiting | playing | error
         self.status_label: str = "加载曲库中..."
+        self.catalog_version: int = 0
         self.logs: List[Dict[str, Any]] = []
         self._log_seq = 0
 
@@ -169,8 +177,17 @@ class EngineController:
                 background_composer_sync=True,
                 on_composer_sync=_on_composer_sync,
             )
-            self.add_log(f"日服曲库加载完成，共 {len(musics)} 首曲目", "ok")
+            plus_count = sum(
+                1
+                for m in musics.values()
+                for d in m.difficulties.values()
+                if d.is_plus
+            )
+            plus_suffix = f"（含 {plus_count} 张「+」难度谱面）" if plus_count > 0 else ""
+            self.add_log(f"日服曲库加载完成，共 {len(musics)} 首曲目{plus_suffix}", "ok")
             with self.lock:
+                self._chart_cache.clear()
+                self.catalog_version += 1
                 self.status = "idle"
                 self.status_label = "待命中"
         except Exception as exc:
@@ -180,6 +197,9 @@ class EngineController:
                 self.status_label = "曲库异常"
 
     def refresh_catalog(self) -> None:
+        with self.lock:
+            self.status = "loading"
+            self.status_label = "同步日服曲库..."
         threading.Thread(target=self._init_catalog, kwargs={"force": True}, daemon=True).start()
 
     def _serialize_music(self, m: MusicEntry) -> Dict[str, Any]:
@@ -198,6 +218,9 @@ class EngineController:
                 {
                     "name": d.difficulty,
                     "level": d.play_level,
+                    "is_plus": d.is_plus,
+                    "level_label": d.level_label,
+                    "sort_level": d.sort_level,
                     "notes": d.total_note_count,
                 }
                 for d in m.sorted_difficulties()
@@ -309,10 +332,14 @@ class EngineController:
 
         sus_path = self.catalog.fetch_sus(music_id, diff)
         level = 0
+        is_plus = False
+        level_label = ""
         if m is not None:
             for d in m.sorted_difficulties():
                 if d.difficulty == diff:
                     level = d.play_level
+                    is_plus = d.is_plus
+                    level_label = d.level_label
                     break
 
         payload = build_chart_sim_payload(
@@ -323,6 +350,8 @@ class EngineController:
             title_zh=m.title_zh if m else "",
             composer=m.composer if m else "",
             level=level,
+            is_plus=is_plus,
+            level_label=level_label,
             cfg=cfg_copy,
             include_touches=include_touches,
         )
@@ -380,6 +409,8 @@ class EngineController:
                     {
                         "name": d.difficulty,
                         "level": d.play_level,
+                        "is_plus": d.is_plus,
+                        "level_label": d.level_label,
                         "notes": d.total_note_count,
                         "cached": exists,
                         "size_bytes": sz,
@@ -738,10 +769,13 @@ class EngineController:
         with self.lock:
             new_logs = [item for item in self.logs if item["id"] > since_log_id]
             selected = self.catalog.musics.get(self.active_music_id)
+            level_options = self.catalog.available_level_labels(min_level=10) if self.catalog.musics else []
             return {
                 "status": self.status,
                 "status_label": self.status_label,
                 "catalog_count": len(self.catalog.musics),
+                "catalog_version": self.catalog_version,
+                "level_options": level_options,
                 "selected_music": self._serialize_music(selected) if selected else None,
                 "active_difficulty": self.active_difficulty,
                 "config": self.cfg.__dict__,
@@ -765,6 +799,9 @@ class EngineController:
         with self.lock:
             for k, v in patch.items():
                 if hasattr(self.cfg, k):
+                    if k == "auto_ap_max_level":
+                        setattr(self.cfg, k, normalize_config_level(v))
+                        continue
                     cur = getattr(self.cfg, k)
                     if isinstance(cur, bool):
                         setattr(self.cfg, k, bool(v))
@@ -1143,7 +1180,7 @@ class EngineController:
         difficulty: Optional[str] = None,
         max_retries: int = 3,
         max_songs: int = 0,
-        max_level: int = 0,
+        max_level: Union[int, float, str] = 0,
     ) -> Dict[str, Any]:
         with self.lock:
             if self.worker and self.worker.is_alive():
@@ -1161,9 +1198,8 @@ class EngineController:
         if diff_opt == "auto" or diff_opt == "":
             diff_opt = None
 
-        lv_limit = int(max_level or 0)
-        if lv_limit > 0:
-            lv_limit = max(10, min(38, lv_limit))
+        lv_limit = normalize_config_level(max_level)
+        lv_limit_val = parse_level_value(lv_limit)
         with self.lock:
             self.cfg.auto_ap_max_level = lv_limit
             save_config(self.cfg)
@@ -1175,7 +1211,7 @@ class EngineController:
                 cfg.sync_mode = "visual_first_note"
                 loop_cfg = AutoAPConfig(
                     difficulty=diff_opt,
-                    max_level=lv_limit if lv_limit > 0 else None,
+                    max_level=lv_limit if lv_limit_val > 0 else None,
                     max_songs=max(0, int(max_songs)),
                     max_retries_per_song=max(0, int(max_retries)),
                 )
@@ -1447,7 +1483,9 @@ def make_handler(ctrl: EngineController):
                     diff = body.get("difficulty")
                     max_retries = int(body.get("max_retries", 2))
                     max_songs = int(body.get("max_songs", 0))
-                    max_level = int(body.get("max_level", 0) or 0)
+                    max_level = body.get("max_level", 0)
+                    if max_level is None or max_level == "":
+                        max_level = 0
                     self._send_json(
                         ctrl.start_auto_ap(
                             difficulty=diff,

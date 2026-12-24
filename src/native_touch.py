@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .config import AppConfig
-from .sus_parser import ParsedChart, SlideNote, TapNote
+from .sus_parser import ParsedChart, SlideNote, TapNote, _TickToTime
 
 BRIDGE_HOST = "127.0.0.1"
 BRIDGE_PORT = 27182
@@ -844,13 +844,16 @@ def _human_slide_lane(slide: SlideNote, t: float, prev_lane: Optional[float] = N
     ca = 0.5 * (la + ra)
     cb = 0.5 * (lb + rb)
 
-    # Check if moving back-and-forth around t (opposite velocities on left vs right of t)
+    # Check if moving back-and-forth around t (genuine micro-zigzag on both sides, not a gentle
+    # taper meeting a one-way fast sweep like 0755_append SL#1974 @ 128.036s!).
     d_left = center - ca
     d_right = cb - center
-    if d_left * d_right < -0.15:
-        # Compute conservative shared hitbox intersection (±0.75 leniency inside official ±1.0)
-        inter_l = max(la - 0.75, l0 - 0.75, lb - 0.75)
-        inter_r = min(ra + 0.75, r0 + 0.75, rb + 0.75)
+    if d_left * d_right < -0.15 and abs(d_left) >= 0.45 and abs(d_right) >= 0.45:
+        # Compute conservative shared hitbox intersection clamped strictly to the slide's own
+        # current [l0, r0] bounds so a fast corner never pushes the finger outside [l0, r0]
+        # and snaps it back at high speed.
+        inter_l = max(la - 0.75, l0, lb - 0.75)
+        inter_r = min(ra + 0.75, r0, rb + 0.75)
         for frac in (0.5,):
             lm, rm = slide.bounds_at(0.5 * (ta + t))
             ln, rn = slide.bounds_at(0.5 * (t + tb))
@@ -902,6 +905,26 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
 
     judge_y = max(0.20, min(0.92, cfg.judge_y))
     sample_dt = 1.0 / max(60.0, min(120.0, cfg.slide_sample_hz))
+    tick_to_time = _TickToTime(chart.ticks_per_beat, chart.bpm_changes, chart.wave_offset)
+    eighth_ticks = max(1, chart.ticks_per_beat // 2)
+
+    def _slide_last_interior_tick_time(slide: SlideNote) -> Optional[float]:
+        """Return timestamp of the latest judged interior tick (visible tick, attach, or
+        hidden 1/8-beat tick strictly inside (start.tick, end.tick)), or None if none exists."""
+        last_t: Optional[float] = None
+        for pt in slide.points[1:-1]:
+            if pt.kind in ("tick", "attach"):
+                if last_t is None or pt.time > last_t:
+                    last_t = pt.time
+        sp_tk = slide.start_point.tick
+        ep_tk = slide.end_point.tick
+        if ep_tk > 0:
+            last_htick = ((ep_tk - 1) // eighth_ticks) * eighth_ticks
+            if last_htick > sp_tk:
+                ht_sec = tick_to_time.to_sec(last_htick)
+                if last_t is None or ht_sec > last_t:
+                    last_t = ht_sec
+        return last_t
     # Prefer >= 38ms (> 2.2 full 60fps Unity frames) tap hold so a routine 24ms Unity frame hitch
     # never collapses BEGAN + ENDED into one frame; falls back to 24ms only if all 10 fingers are full.
     tap_hold_s = max(0.038, min(0.045, cfg.tap_hold_ms / 1000.0))
@@ -1064,9 +1087,8 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
         # ignore end, zero explicit ticks, zero 1/8-beat virtual ticks — e.g. 0668_append 52.5s/100s
         # art flashes that otherwise whip across adjacent SlideEndFlicks and trigger FAST GOOD/BAD!).
         if sp.kind == "ignore" and ep.kind == "ignore":
-            _step_tk = max(1, chart.ticks_per_beat // 2)
-            _has_exp_tk = any(p.kind == "tick" for p in s.points[1:-1])
-            _has_htk = ((sp.tick // _step_tk + 1) * _step_tk) < ep.tick
+            _has_exp_tk = any(p.kind in ("tick", "attach") for p in s.points[1:-1])
+            _has_htk = ((sp.tick // eighth_ticks + 1) * eighth_ticks) < ep.tick
             if not _has_exp_tk and not _has_htk:
                 continue
 
@@ -1179,6 +1201,7 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
         end_lane_chk = end_lane_primary
         has_end_flick_long_tail = False
         ef_occ_raw = 0.0
+        last_ig_tick_t: Optional[float] = None
         if has_end_flick:
             # Prefer +40ms tail so full-velocity 2-step SlideEndFlick (t1 + 2ms / +20ms + 18ms
             # release = +38ms) hits immediately on on-time/late sync (0 LATE) while covering
@@ -1198,6 +1221,14 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
         elif is_normal_end:
             occ_end = max(t0 + 0.018, t1)
         elif ep.kind == "ignore":
+            # Compute latest judged interior tick (visible/attach/hidden 1/8-beat). Charts with
+            # 1-tick ignore tails placed right after a beat/warp (e.g. 0543_append SL#1728/#1698
+            # @ 81.7333s -> ignore @ 81.7339s, 0022_append, 0398_append, 0676_append, 0095_append)
+            # generate a single-frame hidden 1/8-beat tick <1ms before t1; releasing at t1 - 4ms
+            # drops those ticks deterministically! Hold +25ms past the last interior tick (exceeding
+            # +20ms clock drift plus a 4ms post-frame hold margin) so the final tick never drops.
+            last_ig_tick_t = _slide_last_interior_tick_time(s)
+            ig_tick_hold = (last_ig_tick_t + 0.025) if last_ig_tick_t is not None else 0.0
             # Check if a seam Trace sits right at this ignore-end (e.g. 0813_append TR#4/#17..20,
             # 0745_append TR#330/#345, 0668_append, 0671_master TR#50/#58). If so, hold smoothly
             # past the seam Trace instead of cutting off 4ms early!
@@ -1208,14 +1239,20 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
                 and (float(tr.lane) - 0.45) <= end_lane_chk <= (float(tr.lane + tr.width) + 0.45)
             ]
             if seam_traces:
-                occ_end = _safe_release_time(max(t0 + 0.020, max(seam_traces) + 0.014), end_lane_chk)
+                occ_end = _safe_release_time(
+                    max(t0 + 0.020, ig_tick_hold, max(seam_traces) + 0.014),
+                    end_lane_chk,
+                )
             else:
                 # Invisible continuation seam with no seam Trace: release cleanly right before seam,
-                # UNLESS doing so would fall inside a nearby normal SlideEndNote's early window!
+                # UNLESS holding is required for a final interior tick or nearby normal SlideEndNote!
                 # Keep >= 24ms (> 1 full 60fps Unity frame) whenever sp is a judged SlideStartNote
                 # (e.g. 0793_master 20x 0.52ms start->ignore slides) so BEGAN+ENDED never collapse.
                 min_ig_hold = tap_hold_s if sp.kind != "ignore" else 0.020
-                occ_end = _safe_release_time(max(t0 + min_ig_hold, t1 - 0.004), end_lane_chk)
+                occ_end = _safe_release_time(
+                    max(t0 + min_ig_hold, ig_tick_hold, t1 - 0.004),
+                    end_lane_chk,
+                )
         else:
             # Trace-end slide (SL_TR_E): hold +22ms past t1 so even +20ms clock drift never misses!
             occ_end = _safe_release_time(max(t0 + 0.020, t1 + 0.022), end_lane_chk)
@@ -1276,9 +1313,13 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
             t_began_sl, start_lane, sl_needs_slide_in = _safe_trace_began(dummy_tr, began_targets)
 
         fid = pool.allocate_relaxed(t_began_sl, occ_end)
-        if fid is None and ep.kind == "ignore" and sp.kind != "ignore" and occ_end > t0 + tap_hold_short_s:
-            occ_end = _safe_release_time(max(t0 + tap_hold_short_s, t1 - 0.004), end_lane_chk)
-            fid = pool.allocate_relaxed(t_began_sl, occ_end)
+        if fid is None and ep.kind == "ignore":
+            ig_min_hold = tap_hold_short_s if sp.kind != "ignore" else 0.020
+            ig_tick_min = (last_ig_tick_t + 0.010) if last_ig_tick_t is not None else 0.0
+            shrunk_end = _safe_release_time(max(t0 + ig_min_hold, ig_tick_min, t1 - 0.004), end_lane_chk)
+            if shrunk_end < occ_end - 1e-6:
+                occ_end = shrunk_end
+                fid = pool.allocate_relaxed(t_began_sl, occ_end)
         if fid is None and has_end_flick and occ_end > ef_occ_raw:
             occ_end = ef_occ_raw
             fid = pool.allocate_relaxed(t_began_sl, occ_end)
@@ -3837,9 +3878,8 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
         # 0487_append SL#1347/#1348, or 161ms 4-lane zero-tick diagonal relays on 0248_master M34/M35):
         # 1 centered primary finger at 120Hz already covers start, ribbon, and end with huge drift
         # margin, whereas redundant guard fingers pile up on chained slide ends!
-        _step_g = max(1, chart.ticks_per_beat // 2)
-        _has_tk_g = any(p.kind == "tick" for p in s.points[1:-1]) or (
-            ((s.start_point.tick // _step_g + 1) * _step_g) < s.end_point.tick
+        _has_tk_g = any(p.kind in ("tick", "attach") for p in s.points[1:-1]) or (
+            ((s.start_point.tick // eighth_ticks + 1) * eighth_ticks) < s.end_point.tick
         )
         if not _has_tk_g and dur < 0.12:
             continue
@@ -3890,18 +3930,18 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
         elif is_normal_end:
             occ_end = max(t0 + 0.018, t1)
         elif ep.kind == "ignore":
-            occ_end = max(t0 + 0.014, t1 - 0.004)
+            last_ig_tick_t_g = _slide_last_interior_tick_time(s)
+            ig_tick_hold_g = (last_ig_tick_t_g + 0.025) if last_ig_tick_t_g is not None else 0.0
+            occ_end = max(t0 + 0.014, ig_tick_hold_g, t1 - 0.004)
         else:
             occ_end = max(t0 + 0.020, t1 + 0.012)
 
-        # Find steal-free guard entry at t0, or mid-slide (for full-screen opening chords like What's up? Pop!)
-        t_enter = t0
-        t_guard_began = t0
-        lane_guard_began = 6.0
-        guard_slide_in = False
-        found_entry = False
+        # Collect steal-free guard entry candidates at t0 and mid-slide (for slides >= 0.30s so a
+        # crowded opening or early Tap steal never abandons a fast mid-slide crossover like
+        # 0755_append M117 SL#1974/#2008 150 lanes/s sweeps or 0676_append SL#3189!).
+        entry_cands: List[Tuple[float, float, float, bool]] = []
         cand_t = t0
-        while cand_t <= t1 - 0.06:
+        while cand_t <= t1 - 0.06 and len(entry_cands) < 8:
             cl, cr = s.bounds_at(cand_t)
             c_lane = max(0, min(11, int(math.floor(cl))))
             c_width = max(1, min(12 - c_lane, int(math.ceil(cr)) - c_lane))
@@ -3917,32 +3957,15 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
             )
             tb, lb, sli = _safe_trace_began(dummy_guard_tr, began_targets)
             if (cand_t - tb) <= 0.045 and not _find_began_steals(tb, lb, began_targets):
-                t_enter = cand_t
-                t_guard_began = tb
-                lane_guard_began = lb
-                guard_slide_in = sli
-                found_entry = True
-                break
-            # Only scan mid-slide for longer crossing/hand-lock slides (>= 0.45s)
-            if (t1 - t0) < 0.45:
+                entry_cands.append((cand_t, tb, lb, sli))
+            # Only scan mid-slide for longer crossing/hand-lock slides (>= 0.30s)
+            if (t1 - t0) < 0.30:
                 break
             cand_t += 0.060
-        if not found_entry:
+        if not entry_cands:
             continue
 
         track_end = (t1 - 0.006) if has_end_flick else (occ_end - 0.004)
-        sample_times: List[float] = []
-        if track_end > t_enter + 0.006:
-            t_cur = t_enter + sample_dt
-            while t_cur < track_end - 1e-4:
-                sample_times.append(t_cur)
-                t_cur += sample_dt
-            for p in s.points[1:-1]:
-                if t_enter + 0.004 < p.time < track_end - 0.002:
-                    sample_times.append(p.time)
-            sample_times.append(track_end)
-            sample_times.sort()
-
         el, er = s.bounds_at(t1)
         _g_end_info = slide_end_lane_map.get(s.note_id)
         if _g_end_info is not None:
@@ -3976,142 +3999,241 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
                 for ft, fl, fr, oid in base_flick_targets
             )
         )
-        # Guard fingers are UNCONSUMED on release (primary finger already claims SlideEndNote at t1),
-        # so release slightly after t1 and delay past any subsequent normal SlideEndNote within 170ms!
-        # Stagger guard SlideEndFlick by +9ms (half a 60fps Unity frame: +11ms / +31ms vs primary +2ms / +22ms)
-        # so guarded SlideEndFlicks deliver full-velocity flick coverage continuously across +2..+31ms!
-        if has_end_flick and not guard_flick_conflict:
-            g_alloc_end = _safe_release_time(max(t_enter + 0.014, t1 + 0.011) + 0.020 + 0.018, end_center)
-        elif is_normal_end or guard_flick_conflict:
-            g_alloc_end = _safe_release_time(t1 + 0.012, end_center)
-        else:
-            g_alloc_end = _safe_release_time(occ_end, end_center)
 
-        # Check whether a fast guard curve would whip across an upcoming non-trace Flick's
-        # [-140ms, -35ms] window and trigger FAST GOOD/BAD (e.g. 0668_append SL#1427/#1428/#1557/#1611,
-        # 0814_append SL#1266/#1353/#1355). Skip +20ms lead guard (or both if fast-whipping) when so!
-        def _guard_whips_flick(p_shift: float) -> bool:
-            if strat.mode == "static":
-                return False
-            prev_gt = t_enter
-            pl_0, pr_0 = s.bounds_at(min(t1, max(t0, t_enter + p_shift)))
-            prev_gl = 0.5 * (pl_0 + pr_0)
-            for st in sample_times:
-                if st - prev_gt < 0.008:
+        # Pre-index judged tick times and fast segments (>= 45 lanes/s) on slide s so pre-whip
+        # truncation only activates when the guard meaningfully protects a tick or fast sweep.
+        _s_tick_times: List[float] = [p.time for p in s.points[1:-1] if p.kind in ("tick", "attach")]
+        _gt_s = ((sp.tick // eighth_ticks) + 1) * eighth_ticks
+        while _gt_s < ep.tick:
+            _s_tick_times.append(tick_to_time.to_sec(_gt_s))
+            _gt_s += eighth_ticks
+        _s_fast_segs: List[Tuple[float, float]] = []
+        for _pi in range(len(s.points) - 1):
+            _pa, _pb = s.points[_pi], s.points[_pi + 1]
+            _pdt = _pb.time - _pa.time
+            if _pdt >= 0.012:
+                _pdc = abs((_pb.lane + _pb.width * 0.5) - (_pa.lane + _pa.width * 0.5))
+                if _pdc >= 2.0 and (_pdc / _pdt) >= 45.0:
+                    _s_fast_segs.append((_pa.time, _pb.time))
+
+        def _safe_guard_early_lane(st_q: float, want_l: float, gl_q: float, gr_q: float) -> Optional[float]:
+            """Keep a guard finger steal-free during its first 160ms by nudging laterally inside
+            the slide's own [gl_q + 0.20, gr_q - 0.20] bounds away from any Tap/SlideStart ±1.85 zone."""
+            def _clear_with_margin(lq: float) -> bool:
+                return (
+                    not _find_began_steals(st_q, lq, began_targets)
+                    and not _find_began_steals(st_q, lq - 0.04, began_targets)
+                    and not _find_began_steals(st_q, lq + 0.04, began_targets)
+                )
+
+            if _clear_with_margin(want_l):
+                return want_l
+            lo_q = gl_q + 0.20
+            hi_q = gr_q - 0.20
+            if hi_q < lo_q - 1e-6:
+                return None
+            best_c: Optional[float] = None
+            best_d = 1e9
+            c_q = lo_q
+            while c_q <= hi_q + 1e-6:
+                cq_clamped = min(hi_q, c_q)
+                if _clear_with_margin(cq_clamped):
+                    dq = abs(cq_clamped - want_l)
+                    if dq < best_d:
+                        best_d = dq
+                        best_c = cq_clamped
+                c_q += 0.25
+            if _clear_with_margin(hi_q):
+                dq = abs(hi_q - want_l)
+                if dq < best_d:
+                    best_c = hi_q
+            return best_c
+
+        def _guard_step_lane(st_q: float, p_shift: float, lb_bias: float, prev_l: Optional[float]) -> Tuple[float, float, float]:
+            gl_now, gr_now = s.bounds_at(st_q)
+            if strat.mode == "piecewise":
+                t_eff = min(t1, max(t0, st_q + p_shift))
+                t_g = strat.lane_at(s, t_eff)
+            else:
+                t_eff_cap = track_end if (has_end_flick and track_end > t0 + 0.01) else t1
+                t_eff = min(t_eff_cap, max(t0, st_q + p_shift))
+                c_now = 0.5 * (gl_now + gr_now)
+                gl_eff, gr_eff = s.bounds_at(t_eff)
+                c_eff = 0.5 * (gl_eff + gr_eff)
+                # Ignore momentary full-width [0,12] 3-tick bridges (e.g. 0755_append M117 5c)
+                # when prev_l is already comfortably inside [gl_eff, gr_eff] to avoid 1-frame jumps!
+                if (gr_eff - gl_eff) >= 9.0 and prev_l is not None and (gl_eff + 0.50) <= prev_l <= (gr_eff - 0.50):
+                    t_g = prev_l
+                elif abs(c_eff - c_now) < 0.35 and (gr_now - gl_now) <= 2.5:
+                    t_g = max(0.25, min(11.75, c_now + lb_bias))
+                else:
+                    t_g = c_eff
+            if g_end_shifted and has_end_flick and strat.mode != "vib_pad" and st_q >= g_ramp_t0 and track_end > g_ramp_t0 + 0.01:
+                frac_rg = max(0.0, min(1.0, (st_q - g_ramp_t0) / (track_end - g_ramp_t0)))
+                t_g = max(gl_now + 0.25, min(gr_now - 0.25, t_g + (end_center - g_c_track_end) * frac_rg))
+            return t_g, gl_now, gr_now
+
+        def _plan_guard_for_entry(
+            cand_entry: Tuple[float, float, float, bool],
+            p_shift: float,
+            lb_bias: float,
+        ) -> Optional[Tuple[List[Tuple[float, float]], Optional[float], float, bool, Optional[float]]]:
+            """Validate and build (planned_moves, stop_t_or_None, init_c, truncated, early_anchor_lane)."""
+            te, tb, _lb, sli = cand_entry
+            s_times: List[float] = []
+            if track_end > te + 0.006:
+                t_cur = te + sample_dt
+                while t_cur < track_end - 1e-4:
+                    s_times.append(t_cur)
+                    t_cur += sample_dt
+                for pt in s.points[1:-1]:
+                    if te + 0.004 < pt.time < track_end - 0.002:
+                        s_times.append(pt.time)
+                s_times.append(track_end)
+                s_times.sort()
+
+            l0_g, r0_g = s.bounds_at(min(t1, max(t0, te + p_shift)))
+            c0_g = 0.5 * (l0_g + r0_g)
+            if sli:
+                gl_e0, gr_e0 = s.bounds_at(te)
+                if (te - tb) <= 0.160:
+                    safe_c0 = _safe_guard_early_lane(te, c0_g, gl_e0, gr_e0)
+                    if safe_c0 is None:
+                        return None
+                    c0_g = safe_c0
+
+            planned: List[Tuple[float, float]] = []
+            first_whip_t: Optional[float] = None
+            early_anchor: Optional[float] = None
+            prev_gt = te
+            prev_gl = c0_g
+            for st_q in s_times:
+                if st_q - prev_gt < 0.008:
                     continue
-                t_eff = min(t1, max(t0, st + p_shift))
-                if strat.mode == "piecewise":
-                    cur_gl = strat.lane_at(s, t_eff)
-                else:
-                    gl_e, gr_e = s.bounds_at(t_eff)
-                    cur_gl = 0.5 * (gl_e + gr_e)
-                spd_norm = abs(cur_gl - prev_gl) / 12.0 * (cfg.lane_right - cfg.lane_left) / max(1e-4, st - prev_gt)
-                dist_norm = abs(cur_gl - prev_gl) / 12.0 * (cfg.lane_right - cfg.lane_left)
-                if dist_norm >= 0.018 and spd_norm >= 1.5:
-                    lo_g, hi_g = min(prev_gl, cur_gl), max(prev_gl, cur_gl)
-                    for ft, fl, fr, _oid in base_flick_targets:
-                        if 0.035 <= (ft - st) <= 0.145 and hi_g >= fl and lo_g <= fr:
-                            return True
-                prev_gt = st
+                cur_gl, gl_now, gr_now = _guard_step_lane(st_q, p_shift, lb_bias, prev_gl)
+                if (st_q - tb) <= 0.160:
+                    safe_gl = _safe_guard_early_lane(st_q, cur_gl, gl_now, gr_now)
+                    if safe_gl is None:
+                        return None
+                    if abs(safe_gl - cur_gl) > 0.05 and early_anchor is None:
+                        early_anchor = safe_gl
+                    cur_gl = safe_gl
+                if first_whip_t is None:
+                    spd_norm = abs(cur_gl - prev_gl) / 12.0 * (cfg.lane_right - cfg.lane_left) / max(1e-4, st_q - prev_gt)
+                    dist_norm = abs(cur_gl - prev_gl) / 12.0 * (cfg.lane_right - cfg.lane_left)
+                    if dist_norm >= 0.018 and spd_norm >= 1.5:
+                        lo_g, hi_g = min(prev_gl, cur_gl), max(prev_gl, cur_gl)
+                        for ft, fl, fr, _oid in base_flick_targets:
+                            if 0.035 <= (ft - st_q) <= 0.145 and hi_g >= fl and lo_g <= fr:
+                                first_whip_t = st_q
+                                break
+                planned.append((st_q, cur_gl))
+                prev_gt = st_q
                 prev_gl = cur_gl
-            return False
 
-        # Check whether an optional guard finger's early trajectory (first 160ms after BEGAN)
-        # would move into an upcoming Tap/SlideStart's steal window (proven cause of FAST GOOD
-        # on 0814_append SL#1172/#1173/#1175/#1178 & 0668_append SL#1339). Guards are optional
-        # insurance — skip any guard that threatens a judged Tap/SlideStart!
-        def _guard_steals_tap(p_shift: float, lb_bias: float) -> bool:
-            if strat.mode == "static":
-                return False
-            # Also check guard_slide_in destination at t_enter!
-            if guard_slide_in:
-                l0_g, r0_g = s.bounds_at(min(t1, max(t0, t_enter + p_shift)))
-                c0_g = 0.5 * (l0_g + r0_g)
-                if _find_began_steals(t_enter, c0_g, began_targets):
-                    return True
-            for st in sample_times:
-                if (st - t_guard_began) > 0.160:
-                    break
-                t_eff = min(t1, max(t0, st + p_shift))
-                if strat.mode == "piecewise":
-                    cur_gl = strat.lane_at(s, t_eff)
-                else:
-                    gl_now, gr_now = s.bounds_at(st)
-                    c_now = 0.5 * (gl_now + gr_now)
-                    gl_eff, gr_eff = s.bounds_at(t_eff)
-                    c_eff = 0.5 * (gl_eff + gr_eff)
-                    if abs(c_eff - c_now) < 0.35 and (gr_now - gl_now) <= 2.5:
-                        cur_gl = max(0.25, min(11.75, c_now + lb_bias))
-                    else:
-                        cur_gl = c_eff
-                # Check if guard enters a Tap/SlideStart early-steal window [-168ms, -8ms] (full ±1.85 pad)
-                for tt, tl, tr in began_targets:
-                    dt_t = tt - st
-                    if 0.008 <= dt_t <= 0.168 and tl <= cur_gl <= tr:
-                        return True
-            return False
+            if first_whip_t is not None:
+                g_stop_t = first_whip_t - 0.030
+                if g_stop_t < te + 0.18:
+                    return None
+                protects_mid = any(te <= tk_t <= g_stop_t for tk_t in _s_tick_times) or any(
+                    fs_a <= g_stop_t and fs_b >= te for fs_a, fs_b in _s_fast_segs
+                )
+                if not protects_mid:
+                    return None
+                planned = [(st_q, lg) for st_q, lg in planned if st_q <= g_stop_t + 1e-6]
+                if not planned:
+                    return None
+                return planned, g_stop_t, c0_g, True, early_anchor
+
+            # On short slides (end <= tb + 160ms), ensure the guard's end-flick MOVED steps
+            # never land inside an upcoming Tap/SlideStart's ±1.85 steal window (e.g. 0028_master SL#788/#792).
+            if has_end_flick and not guard_flick_conflict:
+                ft1_chk = max(te + 0.014, t1 + 0.011)
+                for t_ef_q, l_ef_q in (
+                    (ft1_chk - 0.010, end_center),
+                    (ft1_chk, end_center + dx_gf_l1),
+                    (ft1_chk + 0.020, end_center + dx_gf_l2),
+                ):
+                    if (t_ef_q - tb) <= 0.160 and _find_began_steals(t_ef_q, l_ef_q, began_targets):
+                        return None
+
+            return planned, None, c0_g, False, early_anchor
 
         # Try up to 2 idle guard fingers: Lead (+20ms / +0.42 lane) and Lag (-20ms / -0.42 lane)
         # Keep >= 2 fingers headroom (max_active < 8) so optional guards never saturate the 10-touch pool.
         for phase_shift, lat_bias in ((0.020, 0.42), (-0.020, -0.42)):
-            if _guard_whips_flick(phase_shift) or _guard_steals_tap(phase_shift, lat_bias):
+            chosen_entry: Optional[Tuple[float, float, float, bool]] = None
+            chosen_plan = None
+            for cand_entry in entry_cands:
+                res_p = _plan_guard_for_entry(cand_entry, phase_shift, lat_bias)
+                if res_p is not None:
+                    chosen_entry = cand_entry
+                    chosen_plan = res_p
+                    break
+            if chosen_entry is None or chosen_plan is None:
                 continue
+
+            t_enter, t_guard_began, lane_guard_began, guard_slide_in = chosen_entry
+            planned_moves, g_stop_t, init_c, guard_truncated, early_anchor = chosen_plan
+            use_guard_flick = has_end_flick and (not guard_flick_conflict) and (not guard_truncated)
+
+            # Guard fingers are UNCONSUMED on release (primary finger already claims SlideEndNote at t1),
+            # so release slightly after t1 and delay past any subsequent normal SlideEndNote within 170ms!
+            # Stagger guard SlideEndFlick by +9ms (half a 60fps Unity frame: +11ms / +31ms vs primary +2ms / +22ms)
+            # so guarded SlideEndFlicks deliver full-velocity flick coverage continuously across +2..+31ms!
+            if guard_truncated and g_stop_t is not None:
+                stop_lane_g = planned_moves[-1][1]
+                g_alloc_end = _safe_release_time(max(t_guard_began + 0.024, g_stop_t), stop_lane_g)
+            elif use_guard_flick:
+                g_alloc_end = _safe_release_time(max(t_enter + 0.014, t1 + 0.011) + 0.020 + 0.018, end_center)
+            elif is_normal_end or guard_flick_conflict:
+                g_alloc_end = _safe_release_time(t1 + 0.012, end_center)
+            else:
+                g_alloc_end = _safe_release_time(occ_end, end_center)
+
             if pool.max_active_in(t_guard_began, g_alloc_end) >= 8:
                 continue
             gfid = pool.allocate(t_guard_began, g_alloc_end, gap=0.024)
             if gfid is None:
                 continue
-            gy = _flick_start_y(gfid, judge_y) if (has_end_flick and not guard_flick_conflict) else _finger_judge_y(gfid, judge_y)
-
-            if strat.mode == "static":
-                static_g_lane = max(
-                    0.25,
-                    min(
-                        11.75,
-                        max(strat.static_l, min(strat.static_r, strat.static_lane + (0.35 if lat_bias > 0 else -0.35))),
-                    ),
-                )
-                init_c = static_g_lane
-            else:
-                l0, r0 = s.bounds_at(min(t1, max(t0, t_enter + phase_shift)))
-                init_c = 0.5 * (l0 + r0)
+            gy = _flick_start_y(gfid, judge_y) if use_guard_flick else _finger_judge_y(gfid, judge_y)
 
             if not guard_slide_in:
-                if strat.mode == "static":
-                    cand_init = init_c
+                l_e, r_e = s.bounds_at(t_enter)
+                if early_anchor is not None and (l_e + 0.15) <= early_anchor <= (r_e - 0.15):
+                    cand_init = early_anchor
                 else:
-                    l_e, r_e = s.bounds_at(t_enter)
                     cand_init = max(0.25, min(11.75, init_c + (lat_bias if (r_e - l_e) <= 2.5 else 0.0)))
-                    # Strictly clamp guard PHASE_BEGAN inside the slide's own [l_e, r_e] span so a
-                    # +20ms lead guard NEVER lands inside an adjacent co-temporal Tap/Flick
-                    # (e.g. MarbleBlue APPEND 39.804s f8 landing at 8.44 inside TAP#277 [6..9]!).
-                    if (r_e - l_e) >= 0.6:
-                        cand_init = max(l_e + 0.25, min(r_e - 0.25, cand_init))
-                        # If still overlapping a co-temporal judged note from another note_id, nudge inside [l_e, r_e]
-                        hits_co = any(
-                            oid != s.note_id
-                            and abs(tt - t_guard_began) <= 0.025
-                            and tl <= cand_init <= tr
-                            for tt, tl, tr, oid in cotemporal_judged
-                        )
-                        if hits_co:
-                            c_mid = 0.5 * (l_e + r_e)
-                            best_safe = None
-                            best_d = 1e9
-                            for k in range(11):
-                                test_l = l_e + 0.25 + (r_e - l_e - 0.50) * (k / 10.0)
-                                if not any(
-                                    oid != s.note_id
-                                    and abs(tt - t_guard_began) <= 0.025
-                                    and tl <= test_l <= tr
-                                    for tt, tl, tr, oid in cotemporal_judged
-                                ) and not _find_began_steals(t_guard_began, test_l, began_targets):
-                                    d = abs(test_l - c_mid)
-                                    if d < best_d:
-                                        best_d = d
-                                        best_safe = test_l
-                            if best_safe is not None:
-                                cand_init = best_safe
+                # Strictly clamp guard PHASE_BEGAN inside the slide's own [l_e, r_e] span so a
+                # +20ms lead guard NEVER lands inside an adjacent co-temporal Tap/Flick
+                # (e.g. MarbleBlue APPEND 39.804s f8 landing at 8.44 inside TAP#277 [6..9]!).
+                if (r_e - l_e) >= 0.6:
+                    cand_init = max(l_e + 0.20, min(r_e - 0.20, cand_init))
+                    # If still overlapping a co-temporal judged note from another note_id, nudge inside [l_e, r_e]
+                    hits_co = any(
+                        oid != s.note_id
+                        and abs(tt - t_guard_began) <= 0.025
+                        and tl <= cand_init <= tr
+                        for tt, tl, tr, oid in cotemporal_judged
+                    )
+                    if hits_co:
+                        c_mid = 0.5 * (l_e + r_e)
+                        best_safe = None
+                        best_d = 1e9
+                        for k in range(11):
+                            test_l = l_e + 0.25 + (r_e - l_e - 0.50) * (k / 10.0)
+                            if not any(
+                                oid != s.note_id
+                                and abs(tt - t_guard_began) <= 0.025
+                                and tl <= test_l <= tr
+                                for tt, tl, tr, oid in cotemporal_judged
+                            ) and not _find_began_steals(t_guard_began, test_l, began_targets):
+                                d = abs(test_l - c_mid)
+                                if d < best_d:
+                                    best_d = d
+                                    best_safe = test_l
+                        if best_safe is not None:
+                            cand_init = best_safe
                 if not _find_began_steals(t_guard_began, cand_init, began_targets):
                     start_gl = cand_init
                 else:
@@ -4136,7 +4258,7 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
                 t_g_in = t_enter
                 if (t_g_in - t_guard_began) < 0.064 and _find_began_steals(t_g_in, init_c, began_targets):
                     t_g_in = min(track_end, t_guard_began + 0.065)
-                if t_g_in <= track_end:
+                if t_g_in <= track_end and (g_stop_t is None or t_g_in <= g_stop_t):
                     gx_in = _lane_to_norm_x(init_c, cfg)
                     raw_ops.append(
                         NativeTouchOp(
@@ -4155,42 +4277,28 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
             last_gt = t_enter
             last_gx = gx0
             gwiggle = 1.0
-            for st in sample_times:
+            for st, target_g in planned_moves:
                 if st - last_gt < 0.008:
                     continue
-                if strat.mode == "static":
-                    target_g = init_c
-                elif strat.mode == "piecewise":
-                    t_eff = min(t1, max(t0, st + phase_shift))
-                    target_g = strat.lane_at(s, t_eff)
-                else:
-                    t_eff_cap = track_end if (has_end_flick and track_end > t0 + 0.01) else t1
-                    t_eff = min(t_eff_cap, max(t0, st + phase_shift))
-                    gl_now, gr_now = s.bounds_at(st)
-                    c_now = 0.5 * (gl_now + gr_now)
-                    gl_eff, gr_eff = s.bounds_at(t_eff)
-                    c_eff = 0.5 * (gl_eff + gr_eff)
-                    # On slow/straight thin slides, widen laterally by ±0.42 lanes (real human finger width);
-                    # on fast curves, track the ±20ms lead/lag position directly along the curve!
-                    if abs(c_eff - c_now) < 0.35 and (gr_now - gl_now) <= 2.5:
-                        target_g = max(0.25, min(11.75, c_now + lat_bias))
-                    else:
-                        target_g = c_eff
-                if g_end_shifted and has_end_flick and strat.mode != "vib_pad" and st >= g_ramp_t0 and track_end > g_ramp_t0 + 0.01:
-                    gl_rg, gr_rg = s.bounds_at(st)
-                    frac_rg = max(0.0, min(1.0, (st - g_ramp_t0) / (track_end - g_ramp_t0)))
-                    target_g = max(gl_rg + 0.25, min(gr_rg - 0.25, target_g + (end_center - g_c_track_end) * frac_rg))
                 # Unconsumed BEGAN+MOVED fold shield: never move a guard finger into a
                 # began_targets danger zone within 64ms of PHASE_BEGAN!
                 if (st - t_guard_began) < 0.064 and _find_began_steals(st, target_g, began_targets):
                     continue
                 gx = _lane_to_norm_x(target_g, cfg)
                 moved_g = abs(gx - last_gx) >= 0.0022
-                keep_g_dt = 0.012 if (has_end_flick and not guard_flick_conflict and st >= (t1 - 0.048)) else 0.032
+                keep_g_dt = 0.012 if (use_guard_flick and st >= (t1 - 0.048)) else 0.032
                 keep_g = (st - last_gt) >= keep_g_dt
                 if moved_g or keep_g:
-                    emit_gx = gx if moved_g else max(0.02, min(0.98, gx + gwiggle * 0.0012))
-                    if not moved_g:
+                    if moved_g:
+                        emit_gx = gx
+                    else:
+                        emit_gx = max(0.02, min(0.98, gx + gwiggle * 0.0012))
+                        if (st - t_guard_began) <= 0.160:
+                            emit_gl = ((emit_gx - cfg.lane_left) / max(1e-6, cfg.lane_right - cfg.lane_left)) * 12.0
+                            if _find_began_steals(st, emit_gl, began_targets):
+                                alt_gx = max(0.02, min(0.98, gx - gwiggle * 0.0012))
+                                alt_gl = ((alt_gx - cfg.lane_left) / max(1e-6, cfg.lane_right - cfg.lane_left)) * 12.0
+                                emit_gx = alt_gx if not _find_began_steals(st, alt_gl, began_targets) else gx
                         gwiggle = -gwiggle
                     raw_ops.append(
                         NativeTouchOp(
@@ -4207,7 +4315,7 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
                     last_gt = st
                     last_gx = emit_gx
 
-            if has_end_flick and not guard_flick_conflict:
+            if use_guard_flick:
                 dx, dy = _flick_delta(ep.flick or "up")
                 _is_up_gf = (ep.flick or "up") == "up"
                 ft1 = max(t_enter + 0.014, t1 + 0.011)
@@ -4265,12 +4373,34 @@ def build_native_touch_plan(chart: ParsedChart, cfg: AppConfig) -> NativeTouchPl
                     )
                 )
             else:
+                # If truncated early (before a late flick whip), release gently at last_gx
+                # rather than teleporting to end_x! Also keep keepalive alive if _safe_release_time
+                # delayed release past last_gt + 35ms.
+                rel_gx = last_gx if guard_truncated else end_x
+                if guard_truncated and (g_alloc_end - last_gt) > 0.038:
+                    kt = last_gt + 0.032
+                    while kt < g_alloc_end - 0.008:
+                        emit_kx = max(0.02, min(0.98, rel_gx + gwiggle * 0.0012))
+                        gwiggle = -gwiggle
+                        raw_ops.append(
+                            NativeTouchOp(
+                                time_s=kt,
+                                finger_id=gfid,
+                                phase=PHASE_MOVED,
+                                norm_x=emit_kx,
+                                norm_y=gy,
+                                priority=2,
+                                note_id=s.note_id,
+                                kind="slide_guard_move",
+                            )
+                        )
+                        kt += 0.032
                 raw_ops.append(
                     NativeTouchOp(
                         time_s=g_alloc_end,
                         finger_id=gfid,
                         phase=PHASE_ENDED,
-                        norm_x=end_x,
+                        norm_x=rel_gx,
                         norm_y=gy,
                         priority=0,
                         note_id=s.note_id,
